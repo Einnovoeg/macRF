@@ -235,6 +235,15 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 [docs/DECODERS.md](docs/DECODERS.md), [docs/BLUETOOTH.md](docs/BLUETOOTH.md),
 [docs/WIFI.md](docs/WIFI.md), [docs/RFID.md](docs/RFID.md) and [docs/LEGAL.md](docs/LEGAL.md).
 
+## Release 1.0
+
+- Release: <https://github.com/Einnovoeg/macRF/releases/tag/v1.0.0>
+- Asset: `macRF-1.0-macOS.zip`
+- SHA-256: `cf2c5f168f074347604d8374b31ed864bc40fadb6cdb7f8a41c3e738a3e52e8c`
+
+The asset is an ad-hoc signed app bundle. Download it, unzip it, and read
+[What does not work yet](#what-does-not-work-yet) before you connect a radio.
+
 ## Support
 
 If macRF is useful to you, you can buy me a coffee:

@@ -47,3 +47,16 @@ First public macOS release.
 - ESP-SDR enumeration now presents a stable ESP-SDR (ESP32-S31) identity instead
   of a firmware-dependent board label.
 - Workflow cards distinguish a missing frequency range from insufficient bandwidth.
+- The Settings support link is now in a fixed bottom inset, so it remains visible
+  and clickable at the normal Settings window size. Clicking it opens
+  <https://buymeacoffee.com/einnovoeg>.
+
+### Verification update — 2026-12-10
+
+The `v1.0.0` release was refreshed after the Settings layout fix. The verified
+`macRF-1.0-macOS.zip` artifact has SHA-256:
+
+`cf2c5f168f074347604d8374b31ed864bc40fadb6cdb7f8a41c3e738a3e52e8c`
+
+Core tests: 185 passed. App tests: 30 passed. Release build and strict codesign
+verification passed.
