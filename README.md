@@ -1,0 +1,256 @@
+# macRF
+
+A wideband receiver for macOS. Most SDR software tunes a frequency and plays audio;
+macRF treats the spectrum as a data source. Audio and a waterfall are there, but
+the application is organised around what else is on the air: aircraft, ships, weather
+satellites, pagers, sensors, remote controls, broadcast television and the raw shape of
+a transmission.
+
+Connect a HackRF One, an RTL-SDR, an Airspy, an SDRplay, a LimeSDR, a PlutoSDR,
+an ESP-SDR (through SoapyESPSDR) or anything else SoapySDR can open. Use one, or use several at once: the primary radio
+keeps its task while a second radio decodes ADS-B, and the UI understands what each
+device can physically do.
+
+The home screen is task-first. Start with aircraft, marine traffic, weather, sensors,
+RF remotes, television or GNSS. Each card reports whether the selected radio can
+reach the band, needs more bandwidth, needs an external helper, or is capture-only.
+The rest of the app is grouped into Listen, Decode, Analyze, Transmit, Library and
+Hardware in the sidebar.
+
+## What it does
+
+**Receiver**
+- Live spectrum with drag-to-tune and a scrolling waterfall
+- AM, NFM, WFM with stereo pilot and de-emphasis, USB, LSB, CW
+- Squelch, gain, bandwidth and mode control per band plan
+- Channel scanner with dwell and hold
+- SigMF IQ recording (`.sigmf-data` + `.sigmf-meta`) with reveal-in-Finder and
+  in-app analysis through the same spectrum, waterfall and decoder pipeline
+
+**Data**
+- **ADS-B** at 1090 MHz: native Mode S demodulation, CRC-24 validation, CPR position
+  decoding, callsign/altitude/speed/track/squawk, MapKit map and aircraft list
+- **APRS** at 144.390/144.800: AFSK1200, AX.25, position/weather/status parsing
+- **POCSAG** paging: BCH correction, numeric and alphanumeric pages
+- **RDS** at 87.5–108 MHz: programme identification, station name, RadioText,
+  programme type, alternative frequencies and clock time, decoded from the 57 kHz
+  subcarrier of the FM multiplex
+- **SAME / EAS** at 162.4–162.55 MHz: NOAA Weather Radio headers decoded into
+  originator, event, county codes, purge time and callsign
+- **AIS**: AIVDM/AIVDO payload decoding for class A and B position reports, static
+  and voyage data, base stations, aids to navigation and SAR aircraft, with
+  multi-sentence payloads reassembled. Fed by AIS-catcher's stdout (macRF has no
+  AIS physical-layer decoder of its own)
+- **ISM / rtl_433**: a dedicated ISM devices section with 433.92/315/868.3/915 MHz
+  band profiles, a live table (time, model, id, frequency, RSSI/SNR, modulation and
+  decoded fields) fed by rtl_433's JSON, and honest empty/error states. The same
+  frames also reach the unified feed
+- **RF Remote Studio**: a native sub-GHz burst analyzer — adaptive noise floor with
+  hysteresis, burst isolation, pulse/gap timing, OOK vs constant-envelope FSK
+  classification, repeated-frame detection and bit reconstruction. EV1527/HS1527
+  fixed codes decode to address, key, bits and hex; PT2262 trinary words also report
+  their trit address/data when the pulses form legal trits. Anything else is labelled
+  "OOK, unrecognised protocol" with its timing histogram instead of guessed bits.
+  The studio asks `RadioPlanner` for a radio covering 300–950 MHz at ~2 MHz, so a
+  second sub-GHz radio can hunt while the primary receiver keeps running. Captured
+  patterns replay at the frequency they were measured on, on the radio that captured
+  them, when that radio has a transmit path
+- **NOAA APT** and **Meteor LRPT** presets with the honest requirement of an external
+  image decoder
+- **Broadcast television**: ATSC, DVB-T/T2, ISDB-T and DAB ensemble presets with the
+  bandwidth explanation. macRF tunes and records IQ; no transport-stream demuxer is
+  bundled, so viewing needs an external player fed from the SIGMF capture
+- **UAT 978**, **DAB+**, **GPS L1**, **HF utility**, **SSTV** presets, and a channel
+  library that says which entries are region-specific
+
+**Wi-Fi survey**
+- CoreWLAN access-point survey of 2.4, 5 and 6 GHz: SSID/BSSID when Location
+  access permits it, RSSI, channel, channel width and security
+- Channel-occupancy view on the standard 20 MHz grid, with per-band filtering
+- Selected-SDR coverage check for each band. The SDR button appears only when the
+  radio's published tuning range reaches that channel; an RTL-SDR is not presented
+  as a 2.4/5 GHz receiver. Tuning shows RF energy, not decoded 802.11 traffic
+- No monitor mode, frame injection or handshake capture
+
+**RFID / NFC observation**
+- LF 125/134.2 kHz, HF/NFC 13.56 MHz, UHF 865–868 and 902–928 MHz, active 433 MHz and 2.4 GHz, and microwave 5.8 GHz observation targets
+- Explicit near-field vs far-field guidance: LF/HF need a loop or probe; UHF/microwave can be observed with an ordinary antenna when the selected radio covers the band
+- Per-family **Tune SDR** gate from the selected radio's published range. macRF records/tunes IQ only; it does not energize a reader, emulate a tag, or decode tag memory. No RFID/NFC decoder is bundled
+
+**Bluetooth**
+- BLE discovery through CoreBluetooth with live RSSI history, rolling median/peak/floor
+  and a proximity estimate
+- Full advertisement decode: AD structures, flags, TX power, appearance, service data,
+  manufacturer data, iBeacon/AltBeacon/Eddystone/Exposure Notification beacons
+- Explicit GATT browsing, characteristic reads and notification subscriptions, with
+  decoding for common battery, environmental and heart-rate characteristics
+- Classic Bluetooth inquiry, paired-device list, connection open/close
+- Tools: 40-channel LE map with SDR tune buttons, raw AD/PDU hex decoder, address
+  classifier and path-loss range estimator
+
+**Transmit (capable radios only)**
+- CW, FM tone, AM tone, two-tone, chirp, noise
+- Blocking checks are physical only: tuning range, TX coverage, sample rate
+- Regulatory notes live once in Settings, not over the interface
+- Burst replay from the Remote Studio, at the measured frequency and never at the tuner position
+
+**Radios**
+- SoapySDR discovery through a runtime bridge (no build-time dependency); install the
+  module for your radio (`brew install soapyrtlsdr`, `soapyhackrf`, `soapyairspy`,
+  `soapysdrplay3`, …)
+- USB hardware is read from IOKit independently of SoapySDR, so a plugged-in dongle
+  with a missing driver is reported by name with the exact formula to install instead
+  of "no radio connected"
+- `macRF --probe [--open]` prints SoapySDR enumeration, the USB match, and (with
+  `--open`) a short live capture, for support and diagnostics
+- Per-device capability model: tuning ranges, sample-rate ranges, ADC bits, channels,
+  duplex, bias tee, antennas
+- Live capability merge the moment a radio opens
+- Two radios at once: primary task + secondary decoder
+- Hardware only: no virtual radio and no synthetic feed — if nothing is attached, the app says so
+
+## Build
+
+Requirements: macOS 14 or later, Xcode 15+ (Swift 6 toolchain), and optionally
+SoapySDR for hardware.
+
+```bash
+swift build -c release
+./scripts/build-app.sh
+open build/macRF.app
+```
+
+SoapySDR is what opens a radio, so it is required for any reception. Install it plus
+the module for your hardware:
+
+```bash
+brew install soapysdr soapyhackrf
+# RTL-SDR: soapyrtlsdr · Airspy: soapyairspy · SDRplay: soapysdrplay3
+```
+
+macRF loads `libSoapySDR.dylib` at runtime, so no build-time dependency is needed.
+If the library is missing, or no device enumerates, the Radios section says exactly
+that and nothing else runs. There is no virtual receiver: every sample comes from
+an attached radio, and **Radios → Test stream** opens the selected device and reports
+the measured sample rate and level so you can confirm the hardware is streaming.
+
+## Live data requires a radio
+
+Every live decode, aircraft, waterfall row and audio sample in macRF comes from an
+opened SoapySDR device. There is no signal simulator: with no radio attached, the UI
+shows an empty state with the SoapySDR error and the install command rather than
+generating anything.
+
+The one offline path is **Recordings → Analyze**. It streams a SigMF capture in bounded
+chunks through the same receiver pipeline, so its spectrum, waterfall and decoder
+messages come only from the samples in that file. Nothing is invented when a capture
+contains no valid frames.
+
+For the optional helper decoders (real subprocesses, not built-in emulation):
+
+```bash
+brew install rtl_433 aiscatcher
+```
+
+Their paths are set in Settings → External decoders. Each helper takes exclusive
+control of the radio while it runs: macRF stops its own stream, launches the tool
+with the selected device's args, parses its stdout, and shows its stderr verbatim.
+If a tool is missing, macRF finds it on PATH/Homebrew prefixes and otherwise reports
+the path and the `brew install` command instead of substituting output. RTL-SDRs
+are addressed the way rtl_433 expects (by index, not USB serial). Homebrew's
+`rtl_433` has RTL-SDR, file and rtl_tcp inputs only, so it can only drive an
+RTL-SDR; a HackRF or other radio needs an `rtl_433` build with SoapySDR enabled,
+and macRF checks the installed binary's banner and says so instead of starting
+something that cannot work.
+
+## Tests
+
+The author's test corpus is not part of this public app snapshot. The full local
+tree contains `SDRKitTests` and `macRFTests`; the package manifest detects that
+directory and only then adds the test targets. In the public snapshot, build the app
+with `swift build -c release` and run `./scripts/build-app.sh`.
+
+When the test corpus is present, it covers FFT/window/FIR/NCO correctness,
+demodulators, ADS-B encode/decode and CPR, AX.25/APRS, POCSAG, AIS report types and
+multipart assembly, RDS block coding and group decoding, SAME/EAS AFSK headers, OOK
+timing, capability gating, scanning, transmit safety, the receiver pipeline, and
+Bluetooth advertisement/beacon parsing, addresses, RSSI statistics, channel selection,
+PDU framing and GATT value decoding. End-to-end tests push a real PPM-encoded Mode S
+capture through the production `ReceiverPipeline`; negative cases assert that empty,
+all-zero, noise-only, truncated and corrupted IQ produce zero decodes.
+
+## What does not work yet
+
+These are real limits, not hidden fallbacks:
+
+- **macOS driver coverage.** SoapySDR is loaded at runtime and is not bundled. A
+  plugged-in radio without its matching module cannot be opened. ESP-SDR needs a
+  macOS-compatible SoapyESPSDR build; the upstream project currently documents Linux.
+- **No AIS or ISM physical layer in-process.** AIS uses AIS-catcher and ISM uses
+  rtl_433. Homebrew's rtl_433 accepts RTL-SDR, file and rtl_tcp inputs only, so a
+  HackRF needs a SoapySDR-enabled rtl_433 build.
+- **No television demuxer.** ATSC, DVB-T/T2, ISDB-T and DAB tune and record IQ, but
+  the app does not render a transport stream. An external player or decoder is needed.
+- **No GNSS correlator.** GPS L1 is a capture preset. It does not produce a fix.
+- **Capture-only services.** NOAA APT, Meteor LRPT, GOES HRIT, SSTV, ACARS, UAT 978,
+  DSC, NAVTEX and TETRA are not decoded in the app. The UI labels them honestly.
+- **RFID/NFC is observation only.** LF/HF need a loop or probe. No reader field is
+  transmitted, no card is emulated and no tag memory is decoded.
+- **Wi-Fi is a survey.** CoreWLAN shows nearby access points and channel occupancy;
+  it does not enter monitor mode, capture 802.11 frames or inject packets. SSID/BSSID
+  visibility depends on macOS Location permission.
+- **Bluetooth is host-side.** CoreBluetooth gives advertisements and GATT traffic,
+  not raw BLE PHY frames. The SDR can show 2.4 GHz energy only.
+- **Two radios are not two arbitrary decoders.** Each physical radio has one owner;
+  the primary receiver and the second ADS-B engine claim devices separately. The
+  second engine is currently fixed to ADS-B.
+- **Transmit is physically gated, not legally gated.** The app does not block a
+  licensed or unlicensed operator, and it cannot measure radiated power or verify
+  your licence. You are responsible for the law where you operate.
+- **Local build only.** The app is ad-hoc signed and not notarized. Gatekeeper may
+  require a right-click Open on another Mac.
+- **No test corpus in this snapshot.** See the test note above.
+
+### Help wanted
+
+If you find a bug, please open an issue with the radio model, macOS version,
+SoapySDR version, exact steps, and the `macRF --probe` output. Captures or recordings
+that reproduce a bad decode are especially useful. Pull requests are welcome for
+decoders, device profiles, macOS packaging, accessibility and documentation. Please
+keep claims honest: a feature is not done until it is tested against real samples or
+hardware, and the UI must say when a decoder is external or capture-only.
+
+## Layout
+
+```
+Sources/SDRKit        platform-independent DSP, decoders, devices, engine
+Sources/macRF         SwiftUI application (macOS 14+)
+Sources/CSoapyBridge  dlopen bridge to SoapySDR
+Resources/            Info.plist and app icon
+scripts/              release app bundler
+docs/                 architecture, decoder catalogue, legal notes
+```
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
+[docs/DECODERS.md](docs/DECODERS.md), [docs/BLUETOOTH.md](docs/BLUETOOTH.md),
+[docs/WIFI.md](docs/WIFI.md), [docs/RFID.md](docs/RFID.md) and [docs/LEGAL.md](docs/LEGAL.md).
+
+## Support
+
+If macRF is useful to you, you can buy me a coffee:
+
+[buymeacoffee.com/einnovoeg](https://buymeacoffee.com/einnovoeg)
+
+## License
+
+macRF is released under the MIT License. See [LICENSE](LICENSE). External helper
+tools are installed separately and keep their own licenses; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Legal
+
+Reception is broadly lawful; transmitting requires the appropriate licence or a
+licence-free allocation, and intercepted communications must not be disclosed.
+macRF does not police that for you and does not hide capabilities behind warnings.
+One acknowledgement in Settings enables transmit; the region note is there for reference.
+This is not legal advice.

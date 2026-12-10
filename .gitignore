@@ -1,0 +1,21 @@
+# SwiftPM and Xcode build products
+.build/
+.swiftpm/
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+
+# macOS metadata
+.DS_Store
+
+# Local-only material: never publish the test corpus or agent notes
+Tests/
+AGENTS.md
+sessions*.md
+.freebuff/
+
+# Packaging output
+*.zip
+*.dmg
+dist/

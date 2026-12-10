@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleExecutable</key>
+    <string>macRF</string>
+    <key>CFBundleIdentifier</key>
+    <string>dev.macrf.receiver</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>macRF</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleDisplayName</key>
+    <string>macRF</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>macRF scans for nearby Bluetooth LE devices and, when you connect, browses their advertised services.</string>
+    <key>NSBluetoothPeripheralUsageDescription</key>
+    <string>macRF scans for nearby Bluetooth devices.</string>
+    <key>NSLocationUsageDescription</key>
+    <string>macRF uses Location access only so macOS CoreWLAN can show nearby Wi-Fi network names and BSSIDs. It does not record or transmit your location.</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>macRF uses Location access only so macOS CoreWLAN can show nearby Wi-Fi network names and BSSIDs. It does not record or transmit your location.</string>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>macRF. Receive widely; transmit lawfully.</string>
+    <key>NSSupportsAutomaticTermination</key>
+    <false/>
+    <key>NSSupportsSuddenTermination</key>
+    <false/>
+</dict>
+</plist>
