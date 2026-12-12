@@ -139,6 +139,21 @@ struct SettingsView: View {
               .foregroundStyle(model.soapyAvailable ? Palette.accent : Palette.amber)
               .textSelection(.enabled)
 
+              // The project's public home. This is the only place in the app
+              // that names the author's GitHub account; the support link above
+              // is the only other personal link.
+              HStack(spacing: 6) {
+                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                  .font(.system(size: 9))
+                  .foregroundStyle(Palette.muted)
+                Link(
+                  "GitHub profile",
+                  destination: URL(string: "https://github.com/einnovoeg")!
+                )
+                .font(.system(size: 10, weight: .medium))
+                .help("Open the project profile on GitHub to report issues or read release notes")
+              }
+              .padding(.top, 2)
             }
           }
       }

@@ -38,7 +38,7 @@ nothing is substituted for its output.
 | GPS L1 | 1575.42 MHz | Spread spectrum capture | 2 MHz | Capture |
 | HF utility | 0.1–30 MHz | AM/SSB/CW audio | 3 kHz | Audio only; RTTY/NAVTEX need an external decoder |
 | SSTV | HF and 2 m | Audio capture; image decoding external | 3 kHz | Capture |
-| RFID/NFC observation | LF 125/134.2 kHz, HF 13.56 MHz, UHF 865–868/902–928 MHz, 2.4/5.8 GHz | Tune and record IQ; near-field loop/probe for LF/HF; no tag protocol decoder bundled | See [RFID.md](RFID.md) | Observation only |
+| RFID/NFC observation | LF 125/134.2 kHz, HF 13.56 MHz, UHF 865–868/902–928 MHz, 2.4/5.8 GHz | Tune and record IQ; near-field loop/probe for LF/HF. Card protocols come from an attached reader (PC/SC, Proxmark3, Chameleon Ultra, Flipper Zero) | See [RFID.md](RFID.md) | Observation plus reader-driven card reads |
 
 Rows marked **Capture** or **Sidecar** have no in-app decoder, so the Decoders list
 labels them "Capture only" or "External" and does not offer a checkbox. Enabling such

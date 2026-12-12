@@ -56,7 +56,10 @@ if hasLocalTests {
         .testTarget(
             name: "macRFTests",
             dependencies: ["macRF", "SDRKit"],
-            path: "Tests/macRFTests"
+            path: "Tests/macRFTests",
+            // The same committed ADS-B capture the core tests use, so the
+            // second-radio proof decodes a real frame instead of a stub.
+            resources: [.copy("Fixtures")]
         )
     )
 }

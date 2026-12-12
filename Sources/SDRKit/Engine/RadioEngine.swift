@@ -26,6 +26,10 @@ public final class RadioEngine {
     private var thread: Thread?
     private let stateLock = NSLock()
     private var shouldStop = false
+    /// IQ samples accepted from the source since `start`. Written on the
+    /// receiver thread, read by the app's stats line; the lock keeps the read
+    /// from tearing on a 32-bit build.
+    private var samplesRead = 0
     private var lastDropReport = Date.distantPast
     private var runSemaphore: DispatchSemaphore?
 
@@ -35,6 +39,14 @@ public final class RadioEngine {
     }
 
     public var configuration: PipelineConfiguration { pipeline.configuration }
+
+    /// Samples the source actually delivered, so a stall shows as a number that
+    /// stops moving instead of a plot that looks calm.
+    public var totalSamples: Int {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return samplesRead
+    }
 
     public func start(gain: Double = 24) throws {
         guard !isRunning else { return }
@@ -107,6 +119,9 @@ public final class RadioEngine {
             do {
                 let n = try source.read(into: &block, maxSamples: 16384)
                 guard n > 0 else { continue }
+                stateLock.lock()
+                samplesRead += n
+                stateLock.unlock()
                 tap?(block)
                 let output = pipeline.process(block)
 

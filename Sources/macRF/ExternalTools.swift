@@ -23,16 +23,11 @@ struct ExternalToolSettings: Codable {
         } else {
             settings = ExternalToolSettings()
         }
-        // Do not assume a Homebrew prefix: look on PATH and the usual prefixes
-        // when the configured path is not executable.
-        if !settings.isInstalled(settings.rtl433Path),
-           let found = discover("rtl_433") {
-            settings.rtl433Path = found
-        }
-        if !settings.isInstalled(settings.aisCatcherPath),
-           let found = discover("AIS-catcher") {
-            settings.aisCatcherPath = found
-        }
+        // No file checks here on purpose. On this Mac the Homebrew prefix is a
+        // symlink onto a removable volume, and a stat raises the system
+        // permission prompt; loading settings at launch must not ask for it.
+        // Discovery runs the first time a helper is actually needed, in
+        // `AppModel.detectRTL433` and the AIS screen.
         return settings
     }
 

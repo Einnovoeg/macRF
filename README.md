@@ -63,6 +63,25 @@ Hardware in the sidebar.
 - **UAT 978**, **DAB+**, **GPS L1**, **HF utility**, **SSTV** presets, and a channel
   library that says which entries are region-specific
 
+**Export**
+- Aircraft tracks: CSV, JSON and GeoJSON. GeoJSON writes one point per aircraft
+  that has a decoded position, longitude first, so it opens in any map or GIS tool
+- Decoded messages: CSV and JSON, with the decoder fields kept together
+- Signal log: CSV and JSON, one row per channel heard
+- Times are UTC in ISO 8601, numbers use a dot, and CSV follows RFC 4180 quoting.
+  In the menu bar choose Export, or use the Export button on the Aircraft screen
+
+**Rules and alerts**
+- Watch for an aircraft by ICAO address or callsign, an EAS/SAME header for your
+  counties or event codes, a pager keyword, or an ISM device not seen in the last
+  24 hours
+- Every match goes to the in-app alert log, which keeps the last 100 entries and
+  survives a relaunch. A macOS notification is optional and is asked for once,
+  from a button
+- A rule repeats only after its quiet period: ten minutes for an aircraft, thirty
+  for an EAS header, five for a page, a day for a device
+- Rules read what the decoders produced, so the matching decoder must be running
+
 **Wi-Fi survey**
 - CoreWLAN access-point survey of 2.4, 5 and 6 GHz: SSID/BSSID when Location
   access permits it, RSSI, channel, channel width and security
@@ -76,6 +95,8 @@ Hardware in the sidebar.
 - LF 125/134.2 kHz, HF/NFC 13.56 MHz, UHF 865–868 and 902–928 MHz, active 433 MHz and 2.4 GHz, and microwave 5.8 GHz observation targets
 - Explicit near-field vs far-field guidance: LF/HF need a loop or probe; UHF/microwave can be observed with an ordinary antenna when the selected radio covers the band
 - Per-family **Tune SDR** gate from the selected radio's published range. macRF records/tunes IQ only; it does not energize a reader, emulate a tag, or decode tag memory. No RFID/NFC decoder is bundled
+- **Near-field readers that read cards** through one transport layer: USB smart-card/NFC readers (ATR and UID over PC/SC), a Proxmark3 client (identify, block dump, default-key check, magic-card check), a Chameleon Ultra (documented serial frames, ISO 14443-A identify) and a Flipper Zero (CLI identify). Each row shows the operations that connection supports
+- **Tag toolbox**: UID history, saved card database with compare, memory dump, MIFARE default-key check, magic-card check and a raw hex monitor
 
 **Bluetooth**
 - BLE discovery through CoreBluetooth with live RSSI history, rolling median/peak/floor
@@ -105,8 +126,14 @@ Hardware in the sidebar.
   `--open`) a short live capture, for support and diagnostics
 - Per-device capability model: tuning ranges, sample-rate ranges, ADC bits, channels,
   duplex, bias tee, antennas
+- **Clock calibration**: measure a known carrier (NOAA weather, a time signal, or
+your own choice) and store one correction in parts per million for that radio.
+The tuner, every decoder and transmit use it. The panel reports the offset it
+measured and the resolution that capture can support; a weak or missing carrier
+produces no reading instead of a guess.
 - Live capability merge the moment a radio opens
-- Two radios at once: primary task + secondary decoder
+- Two radios at once: the primary keeps its task while the second radio runs any
+  native decoder you choose (ADS-B, APRS, POCSAG, RDS, EAS/SAME or RF bursts)
 - Hardware only: no virtual radio and no synthetic feed — if nothing is attached, the app says so
 
 ## Build
@@ -201,9 +228,21 @@ These are real limits, not hidden fallbacks:
   visibility depends on macOS Location permission.
 - **Bluetooth is host-side.** CoreBluetooth gives advertisements and GATT traffic,
   not raw BLE PHY frames. The SDR can show 2.4 GHz energy only.
-- **Two radios are not two arbitrary decoders.** Each physical radio has one owner;
-  the primary receiver and the second ADS-B engine claim devices separately. The
-  second engine is currently fixed to ADS-B.
+- **Export writes what is in memory.** Aircraft, messages and the signal log
+  live in the session (the signal log also persists); a long session keeps only
+  its most recent entries, and nothing is exported automatically.
+- **Alerts run only while macRF is running.** There is no background listener
+  when the app is closed. An EAS rule matches the county codes you type; macRF
+  does not look your county up from the receiver location.
+- **Clock calibration needs a reference you can hear.** The correction is
+  measured against a carrier that is on the air: without a steady one there is
+  nothing to measure. A narrow carrier measures better than a wide FM station,
+  and two identical radios that publish no serial share one stored correction.
+- **Two radios, two native decoders.** Each physical radio has one owner, and the
+  second radio can run any decoder that lives inside SDRKit. It cannot run audio
+  (the speaker belongs to the primary receiver) or the rtl_433 helper, which takes
+  the radio for itself. A capture-only service such as TV or GNSS still has no
+  decoder to run on either radio.
 - **Transmit is physically gated, not legally gated.** The app does not block a
   licensed or unlicensed operator, and it cannot measure radiated power or verify
   your licence. You are responsible for the law where you operate.
@@ -237,9 +276,9 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 
 ## Release 1.0
 
-- Release: <https://github.com/Einnovoeg/macRF/releases/tag/v1.0.0>
+- Release: [v1.0.0](../../releases/tag/v1.0.0)
 - Asset: `macRF-1.0-macOS.zip`
-- SHA-256: `cf2c5f168f074347604d8374b31ed864bc40fadb6cdb7f8a41c3e738a3e52e8c`
+- SHA-256: `7e650ecc1084f893fbac29502bb739d38904fa44f5d62c2bbf209dd82a4f3faa`
 
 The asset is an ad-hoc signed app bundle. Download it, unzip it, and read
 [What does not work yet](#what-does-not-work-yet) before you connect a radio.
@@ -248,7 +287,7 @@ The asset is an ad-hoc signed app bundle. Download it, unzip it, and read
 
 If macRF is useful to you, you can buy me a coffee:
 
-[buymeacoffee.com/einnovoeg](https://buymeacoffee.com/einnovoeg)
+<https://buymeacoffee.com/einnovoeg>
 
 ## License
 

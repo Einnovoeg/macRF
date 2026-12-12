@@ -27,6 +27,26 @@ rather than implying that a dongle can read every card.
 
 ## Decoding
 
+macRF's RFID screen can also read a card with an attached reader. Every reader
+family goes through one transport layer, so the screen behaves the same way for
+all of them.
+
+| Reader | Connection | Identify | Dump | Keys | Magic | Raw |
+| --- | --- | --- | --- | --- | --- | --- |
+| USB smart-card / NFC (CCID) | PC/SC through CryptoTokenKit | ATR and UID | — | — | — | APDU |
+| Proxmark3 | installed client, `-c "<command>"` | `hf 14a info`, then `hf 15 info` | `hf mf rdbl` per block | `hf mf rdbl -k <key>` | `hf mf info` | — |
+| Chameleon Ultra | USB serial, documented frames | `HF14A_SCAN` (2000) | — | — | — | command frames |
+| Flipper Zero | USB serial CLI | `nfc detect`, then `rfid read` | — | — | — | line bytes |
+
+Each row in the app shows exactly the operations in this table for the reader
+that was found. An operation that the connection cannot do is disabled, with the
+reason on hover. A silent reader, a bad frame or a client that does not answer
+inside its time budget becomes an error line, not a fake card.
+
+The tag toolbox on the same screen keeps a UID history, a saved-card database
+with comparison (UID, chip, memory bytes), a memory dump view, a MIFARE Classic
+default-key check, a magic-card check and a raw hex monitor.
+
 No RFID/NFC protocol decoder is bundled. For tag protocols, use a dedicated
 reader appropriate to the standard (for example ISO 14443/15693/NFC, EPC Gen2)
 or a tool such as a Proxmark. macRF can supply the RF recording for analysis,

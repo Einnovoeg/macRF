@@ -9,11 +9,29 @@ private final class RenderScratch {
 
 /// Plays the engine's interleaved stereo audio with AVAudioEngine.
 final class AudioOutput {
+    /// What the output device has actually consumed. Counted in the render
+    /// callback, so a silent app (no device, a stalled engine) reads zero
+    /// instead of implying playback.
+    struct Stats {
+        var callbacks = 0
+        var frames = 0
+        var peak: Float = 0
+    }
+
     private let engine = AVAudioEngine()
     private var sourceNode: AVAudioSourceNode?
     private var ring: AudioRingBuffer?
     private var sampleRate: Double = 48_000
     private var volume: Float = 0.8
+    private let statsLock = NSLock()
+    private var stats = Stats()
+
+    /// Snapshot of the counters above, safe to read while audio runs.
+    func statsSnapshot() -> Stats {
+        statsLock.lock()
+        defer { statsLock.unlock() }
+        return stats
+    }
 
     func attach(ring: AudioRingBuffer, sampleRate: Double) {
         self.ring = ring
@@ -69,6 +87,14 @@ final class AudioOutput {
                     interleaved[i] = scratch.samples[i]
                 }
             }
+
+            // One addition and one compare per callback: cheap enough for the
+            // render thread, and it is the only honest proof of playback.
+            var peak: Float = 0
+            for i in 0..<total where abs(scratch.samples[i]) > peak {
+                peak = abs(scratch.samples[i])
+            }
+            self.record(frames: frames, peak: peak)
             return noErr
         }
 
@@ -89,6 +115,14 @@ final class AudioOutput {
             engine.detach(node)
         }
         sourceNode = nil
+    }
+
+    private func record(frames: Int, peak: Float) {
+        statsLock.lock()
+        stats.callbacks += 1
+        stats.frames += frames
+        if peak > stats.peak { stats.peak = peak }
+        statsLock.unlock()
     }
 
     func setVolume(_ value: Float) {

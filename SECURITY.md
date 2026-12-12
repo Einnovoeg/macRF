@@ -30,7 +30,9 @@ Useful reports include:
 ## Safe defaults
 
 - The app never bundles a virtual radio or a simulated sample source.
-- RFID/NFC is receive-only and does not transmit a reader field.
+- RFID/NFC is receive-only and does not transmit a reader field. An attached
+  reader energizes its own field only when you press Read card, and macRF talks
+  to it through the system smart-card service.
 - Transmit requires a physically capable radio, TX coverage and an in-app
   acknowledgement. It does not attempt to enforce licensing.
 - Location is optional and is used only for map centring and range/bearing.

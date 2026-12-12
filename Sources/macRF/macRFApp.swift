@@ -110,6 +110,22 @@ struct macRFApp: App {
                 Button("Find a feature…") { model.showFind = true }
                     .keyboardShortcut("k", modifiers: .command)
             }
+
+            CommandMenu("Export") {
+                Menu("Aircraft tracks") {
+                    Button("CSV…") { model.exportData(.aircraft, as: .csv) }
+                    Button("JSON…") { model.exportData(.aircraft, as: .json) }
+                    Button("GeoJSON…") { model.exportData(.aircraft, as: .geoJSON) }
+                }
+                Menu("Decoded messages") {
+                    Button("CSV…") { model.exportData(.messages, as: .csv) }
+                    Button("JSON…") { model.exportData(.messages, as: .json) }
+                }
+                Menu("Signal log") {
+                    Button("CSV…") { model.exportData(.signalLog, as: .csv) }
+                    Button("JSON…") { model.exportData(.signalLog, as: .json) }
+                }
+            }
         }
 
         Settings {
@@ -226,6 +242,8 @@ struct RootView: View {
             AircraftView()
         case .decoders:
             DecodersView()
+        case .alerts:
+            AlertsView()
         case .ism:
             ISMView()
         case .bluetooth:
@@ -329,6 +347,8 @@ struct SidebarView: View {
         switch section {
         case .aircraft:
             return model.aircraft.isEmpty ? nil : "\(model.aircraft.count)"
+        case .alerts:
+            return model.alerts.isEmpty ? nil : "\(model.alerts.count)"
         case .studio:
             return model.bursts.isEmpty ? nil : "\(model.bursts.count)"
         case .devices:

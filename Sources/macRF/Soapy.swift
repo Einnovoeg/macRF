@@ -186,9 +186,40 @@ final class SoapyIQSource: IQSource {
     private var gain: Double = 24
     private var scratch = [Float]()
 
-    init(descriptor: DeviceDescriptor, bridge: SoapyBridge) {
+    /// This radio's stored clock error, in parts per million.
+    ///
+    /// The correction is applied here and nowhere else, because this is the
+    /// only code that names a frequency to the hardware. The DSP keeps working
+    /// with the requested frequency: the radio is pulled onto it, so the
+    /// spectrum, the decoders and the map all stay in the same frame of
+    /// reference. Transmit uses the same correction, so a burst replay and a
+    /// tone land where the operator asked.
+    private(set) var clockCorrectionPPM: Double
+    /// The frequency this radio was last given, after the correction. The panel
+    /// shows it so the operator can see what the hardware was actually asked
+    /// for, instead of trusting the requested number.
+    private(set) var lastTunedHz: Double?
+
+    init(descriptor: DeviceDescriptor, bridge: SoapyBridge, correctionPPM: Double = 0) {
         self.descriptor = descriptor
         self.bridge = bridge
+        self.clockCorrectionPPM = correctionPPM
+    }
+
+    /// Frequency to hand the tuner so that `hz` lands on the air.
+    private func tuned(_ hz: Double) -> Double {
+        guard clockCorrectionPPM != 0 else { return hz }
+        return hz / (1 + clockCorrectionPPM * 1e-6)
+    }
+
+    /// Stores a new correction. An open radio is retuned at once, so the change
+    /// takes effect without a restart.
+    func setClockCorrection(_ ppm: Double) {
+        clockCorrectionPPM = ppm
+        guard let handle, isOpen else { return }
+        let frequency = tuned(centerFrequency)
+        _ = bridge.setFrequency(handle, frequency)
+        lastTunedHz = frequency
     }
 
     func open(centerFrequency: Double, sampleRate: Double, gain: Double) throws {
@@ -202,11 +233,13 @@ final class SoapyIQSource: IQSource {
         self.centerFrequency = centerFrequency
         self.sampleRate = sampleRate
         self.gain = gain
-        guard bridge.startRX(handle, rate: sampleRate, frequency: centerFrequency, gain: gain) else {
+        let frequency = tuned(centerFrequency)
+        guard bridge.startRX(handle, rate: sampleRate, frequency: frequency, gain: gain) else {
             bridge.close(handle)
             self.handle = nil
             throw SDRDeviceError.ioFailure(bridge.lastError)
         }
+        lastTunedHz = frequency
         isOpen = true
     }
 
@@ -236,16 +269,18 @@ final class SoapyIQSource: IQSource {
     func retune(_ hz: Double) throws {
         centerFrequency = hz
         guard let handle, isOpen else { return }
-        guard bridge.setFrequency(handle, hz) else {
+        let frequency = tuned(hz)
+        guard bridge.setFrequency(handle, frequency) else {
             throw SDRDeviceError.ioFailure(bridge.lastError)
         }
+        lastTunedHz = frequency
     }
 
     func setSampleRate(_ hz: Double) throws {
         sampleRate = hz
         guard let handle, isOpen else { return }
         bridge.stopRX(handle)
-        guard bridge.startRX(handle, rate: hz, frequency: centerFrequency, gain: gain) else {
+        guard bridge.startRX(handle, rate: hz, frequency: tuned(centerFrequency), gain: gain) else {
             throw SDRDeviceError.ioFailure(bridge.lastError)
         }
     }
@@ -274,7 +309,7 @@ final class SoapyIQSource: IQSource {
     /// Authorisation happens in `TransmitGate` before this is reached.
     func transmit(plan: TransmitPlan) throws {
         guard let handle else { throw SDRDeviceError.notOpen }
-        guard bridge.startTX(handle, rate: plan.sampleRate, frequency: plan.frequency, gain: plan.gainDB) else {
+        guard bridge.startTX(handle, rate: plan.sampleRate, frequency: tuned(plan.frequency), gain: plan.gainDB) else {
             throw SDRDeviceError.ioFailure(bridge.lastError)
         }
         defer { bridge.stopTX(handle) }

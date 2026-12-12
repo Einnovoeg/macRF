@@ -1,14 +1,33 @@
 import Foundation
 import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
 import SDRKit
 import CoreGraphics
 import os
+
+/// File types the save panel offers for each export format. GeoJSON keeps its
+/// own extension, so a GIS tool recognises it; the JSON type is the fallback
+/// when macOS does not know the extension.
+extension ExportFormat {
+    var contentTypes: [UTType] {
+        switch self {
+        case .csv:
+            return [.commaSeparatedText]
+        case .json:
+            return [.json]
+        case .geoJSON:
+            return [UTType(filenameExtension: "geojson") ?? .json, .json]
+        }
+    }
+}
 
 enum AppSection: String, CaseIterable, Identifiable {
     case overview
     case spectrum
     case aircraft
     case decoders
+    case alerts
     case ism
     case bluetooth
     case wifi
@@ -27,6 +46,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .spectrum: return "Spectrum"
         case .aircraft: return "Aircraft"
         case .decoders: return "Decoders"
+        case .alerts: return "Alerts"
         case .ism: return "ISM devices"
         case .bluetooth: return "Bluetooth"
         case .wifi: return "Wi-Fi"
@@ -45,6 +65,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .spectrum: return "waveform.path"
         case .aircraft: return "airplane"
         case .decoders: return "square.stack.3d.up"
+        case .alerts: return "bell"
         case .ism: return "sensor.tag.radiowaves.forward"
         case .bluetooth: return "antenna.radiowaves.left.and.right"
         case .wifi: return "wifi"
@@ -62,7 +83,7 @@ enum AppSection: String, CaseIterable, Identifiable {
     var sidebarGroup: SidebarGroup {
         switch self {
         case .overview, .spectrum, .scanner: return .listen
-        case .aircraft, .decoders, .ism, .bluetooth, .wifi, .rfid: return .decode
+        case .aircraft, .decoders, .alerts, .ism, .bluetooth, .wifi, .rfid: return .decode
         case .studio: return .analyze
         case .broadcast: return .transmit
         case .recordings: return .library
@@ -76,6 +97,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .spectrum: return "Waterfall, tuning, presets and band plan"
         case .aircraft: return "ADS-B at 1090 MHz on the map"
         case .decoders: return "Native and external decoders: APRS, POCSAG, rtl_433, AIS, ACARS"
+        case .alerts: return "Rules and alerts for aircraft, EAS headers, pager keywords and new ISM devices"
         case .ism: return "rtl_433: weather stations, remotes, TPMS on 315/433/868/915 MHz"
         case .bluetooth: return "BLE and classic Bluetooth discovery, GATT and channel plan"
         case .wifi: return "2.4, 5 and 6 GHz Wi-Fi survey, channel occupancy and SDR coverage"
@@ -250,6 +272,50 @@ private final class RecordingPlaybackJob: @unchecked Sendable {
     }
 }
 
+/// A carrier the operator can use as a frequency reference for clock
+/// calibration.
+///
+/// Every entry must be something that is on the air now and stays on the air:
+/// a measurement of a signal that is not there reads as noise, and macRF refuses
+/// it rather than storing a number it cannot justify.
+struct ClockReference: Identifiable, Hashable {
+    var id: String
+    var label: String
+    var frequency: Double
+    /// Plain-language note shown under the picker: where it works and what it
+    /// costs in accuracy.
+    var note: String
+    var isCustom: Bool = false
+
+    static let presets: [ClockReference] = [
+        ClockReference(id: "noaa-162550",
+                       label: "NOAA weather 162.550 MHz",
+                       frequency: 162.55e6,
+                       note: "United States. A weather station sends a steady carrier day and night, which makes it the easiest reference here."),
+        ClockReference(id: "noaa-162475",
+                       label: "NOAA weather 162.475 MHz",
+                       frequency: 162.475e6,
+                       note: "United States. Use the strongest of the weather channels you can hear."),
+        ClockReference(id: "noaa-162400",
+                       label: "NOAA weather 162.400 MHz",
+                       frequency: 162.4e6,
+                       note: "United States. The same network on another channel, in case 162.550 is occupied."),
+        ClockReference(id: "wwv-10",
+                       label: "WWV time signal 10 MHz",
+                       frequency: 10e6,
+                       note: "Worldwide shortwave. Needs an HF-capable radio and a reasonable antenna; the carrier runs around the clock."),
+        ClockReference(id: "chu-7850",
+                       label: "CHU time signal 7.850 MHz",
+                       frequency: 7.85e6,
+                       note: "Canada. HF again: only useful if the radio tunes shortwave and can hear Ottawa."),
+        ClockReference(id: "custom",
+                       label: "Custom carrier",
+                       frequency: 0,
+                       note: "Type the frequency of any steady carrier you know is on the air: a pager transmitter, a repeater, an FM station. A narrow carrier measures better than a wide FM signal.",
+                       isCustom: true)
+    ]
+}
+
 /// The app's single source of truth for hardware, decoders and every screen.
 /// It never fabricates a device, a capability or a decoded value: when nothing
 /// is attached or nothing decoded, the published state says exactly that.
@@ -257,7 +323,10 @@ private final class RecordingPlaybackJob: @unchecked Sendable {
 final class AppModel: ObservableObject {
     // MARK: - Published state
 
-    @Published var section: AppSection = .overview
+    /// Radios is the landing screen: it is where the attached hardware, its
+    /// capabilities and the second-radio job picker live. `--section <rawValue>`
+    /// still opens any other screen.
+    @Published var section: AppSection = .devices
     @Published var tuning = TuningState()
     @Published private(set) var devices: [DeviceDescriptor] = []
     @Published var selectedDeviceID: String? {
@@ -269,6 +338,23 @@ final class AppModel: ObservableObject {
         }
     }
     @Published var secondaryDeviceID: String?
+    /// The job the second radio runs. Any decoder with a native implementation
+    /// can be chosen, so two radios can do two different jobs at once.
+    @Published var secondaryTaskKind: RadioTaskKind = .adsb {
+        didSet {
+            guard oldValue != secondaryTaskKind else { return }
+            UserDefaults.standard.set(secondaryTaskKind.rawValue, forKey: Self.secondaryTaskKey)
+            // A running job is restarted on the new decoder instead of silently
+            // keeping the old one while the picker shows the new one.
+            if secondaryRunning {
+                stopSecondary()
+                startSecondary()
+            }
+        }
+    }
+    /// What the second radio was given, with the planner's reason. Nil while it
+    /// is not running.
+    @Published private(set) var secondaryAssignment: RadioAssignment?
     @Published private(set) var usbSDRs: [AttachedSDR] = []
     @Published private(set) var soapyAvailable = false
     /// True from the first enumeration request until its result is applied, so
@@ -302,6 +388,36 @@ final class AppModel: ObservableObject {
     @Published private(set) var playbackProgress: Double = 0
     @Published private(set) var playbackDetail = ""
     @Published var signalLog = SignalLog()
+    /// Stored clock corrections, one per radio identity.
+    @Published private(set) var clockBook = ClockCalibrationBook()
+    /// The carrier chosen for the next measurement.
+    @Published var clockReference = ClockReference.presets[0]
+    /// Frequency used when `clockReference` is the custom entry, in MHz.
+    @Published var clockCustomMHz: Double = 100
+    /// The last finished measurement, kept until it is stored or discarded.
+    @Published private(set) var clockMeasurement: ClockMeasurement?
+    /// Which radio produced `clockMeasurement`. A reading is only ever stored
+    /// against the radio it was measured on, so a device change between measure
+    /// and store cannot write the wrong correction.
+    @Published private(set) var clockMeasuredDeviceID: String?
+    @Published private(set) var clockMeasuring = false
+    /// Why the last measurement produced nothing. Cleared on the next attempt.
+    @Published private(set) var clockError: String?
+    /// Rules the operator wrote. Every change is saved and handed to the engine.
+    @Published var alertRules: [AlertRule] = [] {
+        didSet {
+            alertEngine.setRules(alertRules)
+            // Loading at launch must not write the empty list back over the
+            // saved rules before the stored log has been read.
+            guard !loadingAlerts else { return }
+            saveAlertSettings()
+        }
+    }
+    /// Alerts that fired, newest first. Kept across launches.
+    @Published private(set) var alerts: [AlertEvent] = []
+    /// Plain-language permission state for macOS notifications.
+    @Published private(set) var notificationStatus = "Notifications are not enabled yet."
+    @Published private(set) var notificationsRequested = false
     @Published var scanner: SDRKit.Scanner
     @Published var ismBand: ISMBand = .m433
     @Published private(set) var ismDevices: [ISMDevice] = []
@@ -342,6 +458,9 @@ final class AppModel: ObservableObject {
 
     private static let selectedRadioKey = "macrf.selected-radio"
     private static let signalLogKey = "macrf.signal-log"
+    private static let clockBookKey = "macrf.clock-calibration"
+    private static let alertKey = "macrf.alerts"
+    private static let secondaryTaskKey = "macrf.secondary-task"
     private static let receiverLatitudeKey = "macrf.receiver-latitude"
     private static let receiverLongitudeKey = "macrf.receiver-longitude"
     private static let acknowledgmentKey = "macrf.transmit-acknowledged"
@@ -355,12 +474,25 @@ final class AppModel: ObservableObject {
     private var remoteEngine: RadioEngine?
     private var pendingCalibration = false
     private var powerSamples: [Float] = []
+    /// Two-second evidence line while a receiver runs: tuned frequency, real
+    /// sample rate, samples read and audio frames the output device consumed.
+    private var statsTimer: Timer?
+    /// Set by `--calibrate`: store the first plausible measurement, so a
+    /// headless check can prove the correction persists.
+    private var autoStoreClockMeasurement = false
+    /// Launch arguments are applied once, after the first enumeration, because
+    /// tuning and measuring both need the radio's published ranges.
+    private var launchArgumentsApplied = false
     private var traffic = TrafficLedger()
     private var messageFeed = MessageFeed()
     private var primarySourceName: String?
     private var secondarySourceName: String?
     private var slots = ReceiverSlots()
     private var audioOutput: AudioOutput?
+    /// Test seam for the radio itself. The app leaves this nil and every engine
+    /// opens a real `SoapyIQSource`; a test supplies a simulated source so a job
+    /// can be started and fed without hardware.
+    var sourceFactory: ((DeviceDescriptor) -> IQSource)?
     private let recordingSink = RecordingSink()
     private var playbackJob: RecordingPlaybackJob?
     private var burstHistory: [OOKBurst] = []
@@ -369,6 +501,14 @@ final class AppModel: ObservableObject {
     /// ignored instead of landing in a new run's table.
     private var ismSessionToken = UUID()
     private let soapy = SoapyBridge()
+    private var alertEngine = AlertEngine()
+    private var loadingAlerts = false
+    /// Aircraft rules are swept at most twice a second: enough to feel live, and
+    /// far less work than matching every track in every 20 Hz update.
+    private var lastAlertSweep = Date.distantPast
+    /// Created on first use, so a headless run path never touches
+    /// UserNotifications.
+    private lazy var notifier = AlertNotifier()
     private let logger = Logger(subsystem: "dev.macrf.receiver", category: "radios")
     private var bootstrapped = false
     private var hasEnumeratedOnce = false
@@ -379,13 +519,28 @@ final class AppModel: ObservableObject {
 
     // MARK: - Init
 
-    /// `devices` is an injection seam for the headless ISM run-path check.
-    /// The app itself always constructs `AppModel()` and fills this from Soapy.
+    /// `devices` is an injection seam for headless checks. The app itself always
+    /// constructs `AppModel()` and fills this from Soapy. An injected list also
+    /// counts as a finished enumeration, and no audio device is opened, so a
+    /// test can start a receiver without hardware or a speaker.
     init(devices: [DeviceDescriptor] = [], selectedDeviceID: String? = nil) {
         scanner = SDRKit.Scanner(scanList: .fmBroadcast())
-        audioOutput = AudioOutput()
+        audioOutput = devices.isEmpty ? AudioOutput() : nil
         self.devices = devices
         self.selectedDeviceID = selectedDeviceID ?? devices.first?.id
+        if !devices.isEmpty { hasEnumeratedOnce = true }
+        if let raw = Self.requestedSection(), let requested = AppSection(rawValue: raw) {
+            section = requested
+        }
+    }
+
+    /// `--section radios` opens the app on a given screen, so a launch can land
+    /// on the panel it is meant to show. No other behaviour changes.
+    private static func requestedSection() -> String? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "--section"),
+              index + 1 < arguments.count else { return nil }
+        return arguments[index + 1]
     }
 
     deinit {
@@ -396,12 +551,32 @@ final class AppModel: ObservableObject {
 
     // MARK: - Derived
 
+    /// The one place an engine gets its radio, so the simulated path and the
+    /// hardware path cannot drift apart.
+    func makeSource(_ device: DeviceDescriptor) -> IQSource {
+        if let sourceFactory { return sourceFactory(device) }
+        return SoapyIQSource(descriptor: device, bridge: soapy,
+                             correctionPPM: clockBook.ppm(for: device.id))
+    }
+
     var selectedDevice: DeviceDescriptor? {
         devices.first { $0.id == selectedDeviceID }
     }
 
     var secondaryDevice: DeviceDescriptor? {
         devices.first { $0.id == secondaryDeviceID }
+    }
+
+    /// Jobs the second radio can run: the ones with a decoder inside SDRKit.
+    /// Audio is left out because only the primary receiver owns the speaker, and
+    /// ISM is left out because rtl_433 takes the radio for itself.
+    var secondaryTaskKinds: [RadioTaskKind] {
+        RadioTaskKind.allCases.filter { $0.feature.hasNativeDecoder && $0 != .audio }
+    }
+
+    /// Title of the job the second radio is running, or would run.
+    var secondaryTaskTitle: String {
+        secondaryAssignment?.task.kind.title ?? secondaryTaskKind.title
     }
 
     var capabilities: DeviceCapabilities {
@@ -472,8 +647,28 @@ final class AppModel: ObservableObject {
            let stored = try? JSONDecoder().decode(SignalLog.self, from: data) {
             signalLog = stored
         }
+        if let data = UserDefaults.standard.data(forKey: Self.clockBookKey) {
+            clockBook = ClockCalibrationBook.decoded(from: data)
+        }
+        if let raw = UserDefaults.standard.string(forKey: Self.secondaryTaskKey),
+           let stored = RadioTaskKind(rawValue: raw) {
+            secondaryTaskKind = stored
+        }
+        if let data = UserDefaults.standard.data(forKey: Self.alertKey) {
+            let saved = AlertSettings.decoded(from: data)
+            loadingAlerts = true
+            alerts = Array(saved.events.prefix(100))
+            notificationsRequested = saved.notificationsRequested
+            alertRules = saved.rules
+            loadingAlerts = false
+        }
+        notifier.status { [weak self] text in
+            self?.notificationStatus = text
+        }
         loadRecordings()
-        detectRTL433()
+        // rtl_433 lives on the same removable volume as Homebrew. Checking it at
+        // launch would ask macOS for access to that volume before the operator
+        // asks for ISM decoding at all, so the check waits for the ISM screen.
         refreshDevices()
     }
 
@@ -535,6 +730,9 @@ final class AppModel: ObservableObject {
         }
 
         statusText = Self.radioSummary(count: found.count, soapyAvailable: available)
+        // A `--receive` launch can act only now: the radio's ranges arrived
+        // with this enumeration, and measuring the clock refuses an unknown one.
+        applyLaunchArguments()
         if retryAfterActivation && found.isEmpty {
             refreshDevices()
         }
@@ -593,7 +791,7 @@ final class AppModel: ObservableObject {
             return
         }
 
-        let source = SoapyIQSource(descriptor: device, bridge: soapy)
+        let source = makeSource(device)
         let rate = preferredSampleRate
         let configuration = makeConfiguration(sampleRate: rate)
         let sourceName = device.displayName
@@ -656,6 +854,7 @@ final class AppModel: ObservableObject {
             audioOutput?.start()
             statusText = "Receiving \(Format.frequency(tuning.frequency)) \(tuning.mode.displayName)"
             logger.info("started \(sourceName, privacy: .public) frequency_hz=\(self.tuning.frequency, privacy: .public) sample_rate=\(rate, privacy: .public)")
+            startStatsLogging()
         } catch {
             // The device never started, so it must not stay claimed.
             slots.release(.primary)
@@ -670,6 +869,7 @@ final class AppModel: ObservableObject {
         engine?.stop()
         engine = nil
         audioOutput?.stop()
+        stopStatsLogging()
         slots.release(.primary)
         forgetTracks(from: primarySourceName)
         primarySourceName = nil
@@ -695,27 +895,47 @@ final class AppModel: ObservableObject {
 
     private func startSecondary() {
         if playbackRunning { stopPlayback() }
-        let task = RadioTask(kind: .adsb)
-        let preferred = secondaryDevice ?? devices.first { $0.id != selectedDeviceID }
-        guard let fallback = preferred else {
-            statusText = "Connect a second radio to decode ADS-B at the same time."
+        let task = RadioTask(kind: secondaryTaskKind)
+        guard !devices.isEmpty else {
+            statusText = "Connect a second radio to run \(task.kind.title) at the same time."
             return
         }
 
         let device: DeviceDescriptor
         let rate: Double
-        switch RadioPlanner.assign(task, among: devices, inUse: openDeviceIDs) {
-        case .success(let assignment):
-            device = assignment.device
-            rate = assignment.sampleRate
-        case .failure:
-            guard fallback.id != selectedDeviceID || !isRunning else {
+        var reason: String
+        if let chosen = secondaryDevice {
+            // An explicit choice is respected, but only when the radio can do
+            // the job. A refusal names the reason instead of starting something
+            // that cannot decode.
+            guard chosen.id != selectedDeviceID || !isRunning else {
                 statusText = "That radio is already the primary receiver."
                 return
             }
-            device = fallback
-            rate = min(task.preferredSampleRate,
-                       fallback.capabilities.maxSampleRate > 0 ? fallback.capabilities.maxSampleRate : task.preferredSampleRate)
+            if chosen.capabilities.isKnown {
+                let availability = CapabilityEngine.evaluate(task.kind.feature, on: chosen.capabilities)
+                guard availability.isAvailable else {
+                    statusText = "\(chosen.displayName) cannot run \(task.kind.title): \(availability.reason ?? "not supported")"
+                    return
+                }
+                guard chosen.capabilities.canTune(task.frequency) else {
+                    statusText = "\(chosen.displayName) does not cover \(Format.frequency(task.frequency))."
+                    return
+                }
+            }
+            device = chosen
+            rate = RadioPlanner.sampleRate(for: task, on: chosen)
+            reason = "Chosen in Radios; \(task.kind.title) at \(Format.frequency(task.frequency))"
+        } else {
+            switch RadioPlanner.assign(task, among: devices, inUse: openDeviceIDs) {
+            case .success(let assignment):
+                device = assignment.device
+                rate = assignment.sampleRate
+                reason = assignment.reason
+            case .failure(let failure):
+                statusText = failure.message(for: task)
+                return
+            }
         }
 
         guard slots.claim(device.id, for: .secondary) else {
@@ -723,12 +943,12 @@ final class AppModel: ObservableObject {
             return
         }
 
-        let source = SoapyIQSource(descriptor: device, bridge: soapy)
+        let source = makeSource(device)
         let configuration = PipelineConfiguration(centerFrequency: task.frequency,
                                                   sampleRate: rate,
-                                                  mode: .am,
+                                                  mode: task.mode,
                                                   bandwidth: task.bandwidth,
-                                                  decoders: [.adsb])
+                                                  decoders: task.decoders)
         let sourceName = device.displayName
         let engine = RadioEngine(source: source, configuration: configuration)
         engine.setReceiverLocation(receiverLocation)
@@ -751,9 +971,14 @@ final class AppModel: ObservableObject {
             secondaryEngine = engine
             secondarySourceName = sourceName
             secondaryRunning = true
+            secondaryAssignment = RadioAssignment(device: device,
+                                                  task: task,
+                                                  sampleRate: rate,
+                                                  reason: reason)
             statusText = "\(task.kind.title) on \(device.displayName)"
         } catch {
             slots.release(.secondary)
+            secondaryAssignment = nil
             lastError = error.localizedDescription
         }
     }
@@ -765,6 +990,7 @@ final class AppModel: ObservableObject {
         forgetTracks(from: secondarySourceName)
         secondarySourceName = nil
         secondaryRunning = false
+        secondaryAssignment = nil
     }
 
     // MARK: - Scanner
@@ -852,6 +1078,378 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: - Clock calibration
+
+    /// The frequency the open radio was last given, after its clock correction.
+    /// Nil when no radio is open, so the panel never invents a number.
+    var tunerFrequency: Double? {
+        (engine?.source as? SoapyIQSource)?.lastTunedHz
+    }
+
+    /// The stored correction for one radio, if the operator measured one.
+    func clockCalibration(for deviceID: String?) -> ClockCalibration? {
+        guard let deviceID else { return nil }
+        return clockBook[deviceID]
+    }
+
+    /// The carrier the next measurement will use, with the custom entry turned
+    /// into a frequency in Hz.
+    var clockReferenceFrequency: Double {
+        clockReference.isCustom ? clockCustomMHz * 1e6 : clockReference.frequency
+    }
+
+    /// A slow rate gives a narrow FFT bin, and a narrow bin makes the reading
+    /// precise. A radio that cannot go this low is asked for its published
+    /// minimum instead, and the panel reports the coarser resolution that
+    /// follows.
+    static func calibrationSampleRate(for capabilities: DeviceCapabilities) -> Double {
+        var rate = 250_000.0
+        if capabilities.minSampleRate > rate { rate = capabilities.minSampleRate }
+        if capabilities.maxSampleRate > 0 { rate = min(rate, capabilities.maxSampleRate) }
+        return rate
+    }
+
+    /// Measures the selected radio's clock against a known carrier.
+    ///
+    /// Measuring needs the radio to itself, so a running receiver is stopped and
+    /// started again afterwards. Nothing is stored here: the operator sees the
+    /// reading first and decides whether it is worth keeping.
+    func measureClock() {
+        guard !clockMeasuring else { return }
+        guard let device = selectedDevice else {
+            clockError = "Connect a radio first."
+            return
+        }
+        let reference = clockReferenceFrequency
+        guard reference > 0 else {
+            clockError = "Type a carrier frequency in MHz first."
+            return
+        }
+        guard device.capabilities.isKnown else {
+            clockError = "macRF does not know this radio's ranges yet. Start the receiver once, then measure."
+            return
+        }
+        guard device.capabilities.canTune(reference) else {
+            clockError = "\(device.displayName) cannot tune \(Format.frequency(reference)). Pick a carrier inside its range."
+            return
+        }
+        // The main receiver is ours to stop for the measurement. Any other
+        // slot (second radio, Remote Studio) is a running job the operator did
+        // not ask this panel to end.
+        if let holder = slots.holder(of: device.id), holder != .primary {
+            clockError = "\(device.displayName) is in use by \(holder.title). Stop it first."
+            return
+        }
+
+        let wasRunning = isRunning
+        let wasScanning = scanning
+        if wasScanning { toggleScan() }
+        if wasRunning { stop() }
+
+        clockMeasuring = true
+        clockError = nil
+        clockMeasurement = nil
+        clockMeasuredDeviceID = nil
+        statusText = "Measuring the clock against \(Format.frequency(reference))…"
+
+        let rate = Self.calibrationSampleRate(for: device.capabilities)
+        // A calibration capture is a measurement, not a listening session: use
+        // the radio's top gain so a weak reference carrier clears the 18 dB
+        // signal-to-noise gate instead of being read as "no carrier".
+        let gain = device.capabilities.gainRangeDB.upperBound
+        // Read the stored correction on the main actor; the capture below runs on
+        // a worker queue and must not touch app state.
+        let correction = clockBook.ppm(for: device.id)
+        nonisolated(unsafe) let bridge = soapy
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            var reading: CarrierReading?
+            var failure: String?
+            do {
+                // Tune the radio off the carrier on purpose. An RTL-SDR puts a
+                // DC spike at its tuning centre, and a carrier parked there is
+                // hidden by it: the FFT then reports the spike as a perfect
+                // zero-ppm reading. 40 kHz is well outside the spike and still
+                // inside the measurement's ±50 kHz search window.
+                let loOffset = 40_000.0
+                let source = SoapyIQSource(descriptor: device, bridge: bridge,
+                                           correctionPPM: correction)
+                try source.open(centerFrequency: reference + loOffset, sampleRate: rate, gain: gain)
+                var block = IQBlock()
+                var collected = IQBlock()
+                collected.reserveCapacity(65_536)
+                let wanted = 48_000
+                let deadline = Date().addingTimeInterval(3)
+                while Date() < deadline && collected.count < wanted {
+                    block.removeAll(keepingCapacity: true)
+                    let count = try source.read(into: &block, maxSamples: 16_384)
+                    if count > 0 {
+                        collected.append(contentsOf: block)
+                    } else {
+                        usleep(2_000)
+                    }
+                }
+                source.close()
+                if let measured = CarrierMeasurement.measure(collected, sampleRate: rate) {
+                    // Back to the carrier's offset from the reference: the LO sat
+                    // `loOffset` above it, so the reading is 40 kHz low by design.
+                    reading = CarrierReading(offsetHz: measured.offsetHz + loOffset,
+                                             snrDB: measured.snrDB,
+                                             binWidthHz: measured.binWidthHz)
+                }
+            } catch {
+                failure = error.localizedDescription
+            }
+
+            DispatchQueue.main.async {
+                self.clockMeasuring = false
+                // The status line is written after any restart below, so the
+                // measurement stays visible instead of being replaced by
+                // "Receiving …".
+                var summary: String?
+                if let reading,
+                   let measurement = ClockMeasurement(reading: reading,
+                                                      referenceHz: reference) {
+                    self.clockMeasurement = measurement
+                    self.clockMeasuredDeviceID = device.id
+                    if self.autoStoreClockMeasurement && measurement.isPlausible {
+                        self.autoStoreClockMeasurement = false
+                        // Same call the "Store for this radio" button makes.
+                        self.storeClockCalibration()
+                        summary = nil
+                    } else if measurement.isPlausible {
+                        summary = "Measured \(measurement.detail)"
+                    } else {
+                        self.clockError = "That carrier is \(String(format: "%+.0f", measurement.ppm)) ppm away. Too far to be a clock error: check the reference frequency, and use a carrier you can hear clearly."
+                    }
+                } else if let failure {
+                    self.clockError = "The radio could not be opened: \(failure)"
+                } else {
+                    self.clockError = "No steady carrier was found at \(Format.frequency(reference)). Check the antenna and the frequency, then try again."
+                }
+                if wasRunning { self.start() }
+                if wasScanning && !self.scanning && self.isRunning { self.toggleScan() }
+                if let summary { self.statusText = summary }
+                // One line per measurement so a refusal is readable in the log
+                // instead of only on the clock panel.
+                if let measurement = self.clockMeasurement {
+                    self.logger.info("clock reference_hz=\(reference, privacy: .public) ppm=\(measurement.ppm, privacy: .public) plausible=\(measurement.isPlausible, privacy: .public)")
+                } else {
+                    self.logger.info("clock reference_hz=\(reference, privacy: .public) no_reading=\(self.clockError ?? "unknown", privacy: .public)")
+                }
+            }
+        }
+    }
+
+    // MARK: - Verification hooks
+
+    /// `--receive <hz>` tunes and starts the real receiver on the Spectrum
+    /// screen; adding `--calibrate <hz>` measures the clock against that carrier
+    /// and stores the result for this radio. Both go through the same model
+    /// methods the buttons use, so the check exercises the production path
+    /// instead of a parallel one.
+    private func applyLaunchArguments() {
+        guard !launchArgumentsApplied else { return }
+        launchArgumentsApplied = true
+        let arguments = ProcessInfo.processInfo.arguments
+        func value(_ flag: String) -> String? {
+            guard let index = arguments.firstIndex(of: flag), index + 1 < arguments.count else { return nil }
+            return arguments[index + 1]
+        }
+        guard let receiveText = value("--receive"), let hz = Double(receiveText), hz > 0 else { return }
+        tuning.frequency = hz
+        tuning.mode = .wfm
+        tuning.bandwidth = 180_000
+        section = .spectrum
+        if let calibrateText = value("--calibrate"), let reference = Double(calibrateText), reference > 0 {
+            clockReference = ClockReference.presets.first { $0.isCustom } ?? clockReference
+            clockCustomMHz = reference / 1e6
+            autoStoreClockMeasurement = true
+            measureClock()
+            return
+        }
+        start()
+    }
+
+    /// Logs one line every two seconds while a receiver is live. The numbers come
+    /// from the streaming thread and the audio callback, not from the UI, so a
+    /// stall shows up as a count that stops rising.
+    private func startStatsLogging() {
+        statsTimer?.invalidate()
+        statsTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.logReceiveStats() }
+        }
+    }
+
+    private func stopStatsLogging() {
+        statsTimer?.invalidate()
+        statsTimer = nil
+    }
+
+    private func logReceiveStats() {
+        guard isRunning, let engine else { return }
+        let audio = audioOutput?.statsSnapshot()
+        let peak = spectrum.max() ?? 0
+        let tuner = tunerFrequency ?? tuning.frequency
+        logger.info("stats tuner_hz=\(tuner, privacy: .public) rate=\(engine.configuration.sampleRate, privacy: .public) samples=\(engine.totalSamples, privacy: .public) peak_dbfs=\(peak, privacy: .public) pilot=\(self.pilotLocked, privacy: .public) audio_frames=\(audio?.frames ?? 0, privacy: .public) audio_peak=\(audio?.peak ?? 0, privacy: .public)")
+    }
+
+    /// True when the last measurement belongs to the radio that is selected now.
+    var clockMeasurementMatchesSelection: Bool {
+        guard let clockMeasuredDeviceID else { return false }
+        return clockMeasuredDeviceID == selectedDeviceID
+    }
+
+    /// Keeps the last measurement for the radio it was measured on.
+    func storeClockCalibration() {
+        guard let measurement = clockMeasurement,
+              measurement.isPlausible,
+              let device = selectedDevice,
+              clockMeasuredDeviceID == device.id else {
+            statusText = "Select the radio this reading came from before storing it."
+            return
+        }
+        setClockCalibration(measurement.calibration, for: device)
+        statusText = "Clock correction stored for \(device.displayName): \(measurement.calibration.ppmText)"
+    }
+
+    /// Removes the selected radio's correction. The radio is used exactly as
+    /// before it was measured.
+    func removeClockCalibration() {
+        guard let device = selectedDevice else { return }
+        setClockCalibration(nil, for: device)
+        statusText = "Clock correction cleared for \(device.displayName)"
+    }
+
+    private func setClockCalibration(_ calibration: ClockCalibration?, for device: DeviceDescriptor) {
+        clockBook.set(calibration, for: device.id)
+        saveClockBook()
+        applyClockCorrection(for: device.id)
+    }
+
+    /// Pushes the stored correction into every open radio with that identity, so
+    /// the change applies without a restart.
+    private func applyClockCorrection(for deviceID: String) {
+        let ppm = clockBook.ppm(for: deviceID)
+        for source in [engine?.source, secondaryEngine?.source, remoteEngine?.source] {
+            guard let source = source as? SoapyIQSource, source.descriptor.id == deviceID else { continue }
+            source.setClockCorrection(ppm)
+        }
+    }
+
+    private func saveClockBook() {
+        guard let data = clockBook.encoded() else { return }
+        UserDefaults.standard.set(data, forKey: Self.clockBookKey)
+    }
+
+    // MARK: - Export
+
+    /// How many items the chosen file would hold, so the status line can state
+    /// what was written instead of a bare "done".
+    func exportCount(_ dataset: ExportDataset) -> Int {
+        switch dataset {
+        case .aircraft: return aircraft.count
+        case .messages: return messages.count
+        case .signalLog: return signalLog.hits.count
+        }
+    }
+
+    /// The writer behind the menu and the screen button.
+    ///
+    /// The panel only chooses a destination. The bytes, the record count and the
+    /// error handling all live here, so the two entry points cannot drift from
+    /// the path the export tests check.
+    @discardableResult
+    func writeExport(_ dataset: ExportDataset, as format: ExportFormat, to url: URL) throws -> Int {
+        let data = try DataExporter.data(dataset: dataset,
+                                         format: format,
+                                         aircraft: aircraft,
+                                         messages: messages,
+                                         signalLog: signalLog)
+        try data.write(to: url, options: .atomic)
+        return exportCount(dataset)
+    }
+
+    /// Writes one dataset to a file the operator picks.
+    ///
+    /// The data is built as a pure value first, then written atomically, so a
+    /// failed write cannot leave a half file behind. Nothing is exported when
+    /// the panel is cancelled.
+    func exportData(_ dataset: ExportDataset, as format: ExportFormat) {
+        guard format.supports(dataset) else {
+            lastError = ExportError.unsupportedFormat.errorDescription
+            return
+        }
+        let panel = NSSavePanel()
+        panel.title = "Export \(dataset.title)"
+        panel.prompt = "Export"
+        panel.message = "Times are UTC. \(exportCount(dataset)) item(s) available."
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        panel.nameFieldStringValue = "\(dataset.fileStem).\(format.fileExtension)"
+        panel.allowedContentTypes = format.contentTypes
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let count = try writeExport(dataset, as: format, to: url)
+            statusText = "Exported \(count) item(s) to \(url.lastPathComponent)"
+        } catch {
+            lastError = "Export failed: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - Alerts
+
+    func addAlertRule(_ kind: AlertRuleKind) {
+        alertRules.append(AlertRule(kind: kind))
+        statusText = "Added rule: \(kind.title)"
+    }
+
+    func removeAlertRule(_ id: UUID) {
+        alertRules.removeAll { $0.id == id }
+    }
+
+    func clearAlerts() {
+        alerts.removeAll()
+        saveAlertSettings()
+    }
+
+    /// Asks macOS for notification permission when the operator presses the
+    /// button, and reports the answer. Nothing is asked at launch.
+    func requestNotificationPermission() {
+        notifier.request { [weak self] text in
+            guard let self else { return }
+            self.notificationStatus = text
+            self.notificationsRequested = true
+            self.saveAlertSettings()
+        }
+    }
+
+    /// One place where a fired rule becomes a log row and, if the operator asked,
+    /// a macOS notification. The row is written first, so a notification that
+    /// macOS refuses cannot hide the alert.
+    private func recordAlerts(_ events: [AlertEvent]) {
+        guard !events.isEmpty else { return }
+        for event in events {
+            alerts.insert(event, at: 0)
+            if alertRules.first(where: { $0.id == event.ruleID })?.notify == true {
+                notifier.post(event)
+            }
+        }
+        if alerts.count > 100 { alerts.removeLast(alerts.count - 100) }
+        saveAlertSettings()
+        if let newest = events.first {
+            statusText = "Alert · \(newest.title)"
+        }
+    }
+
+    private func saveAlertSettings() {
+        let saved = AlertSettings(rules: alertRules,
+                                  events: Array(alerts.prefix(100)),
+                                  notificationsRequested: notificationsRequested)
+        guard let data = saved.encoded() else { return }
+        UserDefaults.standard.set(data, forKey: Self.alertKey)
+    }
+
     func clearSignalLog() {
         signalLog.clear()
         saveSignalLog()
@@ -875,6 +1473,9 @@ final class AppModel: ObservableObject {
         guard section != self.section else { return }
         let previous = self.section
         self.section = section
+        // Opening ISM is the moment the rtl_433 binary matters, so that is when
+        // its path is checked instead of at launch.
+        if section == .ism { detectRTL433() }
         // The Studio view owns its own hunt lifecycle (.task/.onDisappear);
         // the model only makes sure a hunt does not outlive the section.
         if previous == .studio, section != .studio {
@@ -972,7 +1573,8 @@ final class AppModel: ObservableObject {
             return
         }
 
-        let source = SoapyIQSource(descriptor: assignment.device, bridge: soapy)
+        let source = SoapyIQSource(descriptor: assignment.device, bridge: soapy,
+                                   correctionPPM: clockBook.ppm(for: assignment.device.id))
         let configuration = PipelineConfiguration(centerFrequency: assignment.task.frequency,
                                                   sampleRate: assignment.sampleRate,
                                                   mode: .am,
@@ -1301,6 +1903,11 @@ final class AppModel: ObservableObject {
             if messages.count > 500 { messages.removeFirst(messages.count - 500) }
         }
         aircraft = output.aircraft
+        // A recording is decoded input too: rules run on it exactly as they run
+        // on a live radio, and the log says which recording produced the match.
+        let source = playbackName.map { "\($0) (recording)" } ?? "Recording"
+        recordAlerts(alertEngine.evaluate(messages: output.messages, source: source))
+        recordAlerts(alertEngine.evaluate(aircraft: output.aircraft))
         playbackProgress = progress
     }
 
@@ -1623,6 +2230,10 @@ final class AppModel: ObservableObject {
     /// Keeps one row per physical device, with the newest frame's values and a
     /// hit count, so a repeating sensor does not flood the table.
     private func ingestISM(_ device: ISMDevice) {
+        // Checked before the table update: the engine keeps its own memory of
+        // device identities, so a repeat is still refused even after the table
+        // row was replaced.
+        recordAlerts(alertEngine.evaluate(ism: device))
         if let index = ismDevices.firstIndex(where: { $0.id == device.id }) {
             var updated = device
             updated.firstSeen = ismDevices[index].firstSeen
@@ -1718,11 +2329,18 @@ final class AppModel: ObservableObject {
         guard !new.isEmpty else { return }
         messageFeed.ingest(new, from: source)
         messages = messageFeed.messages
+        recordAlerts(alertEngine.evaluate(messages: new, source: source))
     }
 
     private func ingest(_ new: [AircraftTrack], from source: String) {
         traffic.ingest(new, from: source)
         aircraft = traffic.tracks
+        // The snapshot arrives with every packet, so the rule sweep is throttled
+        // instead of running at the full update rate.
+        if Date().timeIntervalSince(lastAlertSweep) > 0.5 {
+            lastAlertSweep = Date()
+            recordAlerts(alertEngine.evaluate(aircraft: aircraft))
+        }
     }
 
     /// Drops one source's tracks when its engine stops or fails.
@@ -1790,6 +2408,215 @@ final class AppModel: ObservableObject {
     /// when the selected radio can actually tune it; near-field coupling is
     /// called out separately because a whip antenna cannot substitute for a
     /// loop or probe.
+    // MARK: Near-field readers
+
+    /// Readers found on this Mac. A smart-card slot is a USB CCID reader the
+    /// system already knows; the rest are a serial board or a client tool.
+    @Published var nearFieldReaders: [NearFieldReader] = []
+    /// The last card a transport answered with, including a memory dump when
+    /// the operation produced one.
+    @Published var nearFieldTag: NearFieldTag?
+    @Published var nearFieldStatus = "No readers found yet."
+    @Published var nearFieldBusy = false
+    /// Tag history and the saved-card database, both kept between launches.
+    @Published var tagHistory = TagHistory()
+    @Published var cardDatabase = CardDatabase()
+    @Published var cardComparison: CardComparison?
+    @Published var keyChecks: [KeyCheckOutcome] = []
+    @Published var magicCheck: MagicCheck?
+    /// The serial monitor: every raw exchange, newest last.
+    @Published var rawExchanges: [RawExchange] = []
+
+    /// Swappable so the screen can be checked without a plugged-in reader.
+    var nearFieldSource: NearFieldCardSource = SmartCardSource()
+    var nearFieldRunner: CommandRunner = ProcessRunner()
+    var nearFieldLinkFactory: (String) throws -> ByteLink = { try SerialByteLink(path: $0) }
+    /// Test seam: when set, this builds the transport for every reader row.
+    var nearFieldTransportOverride: ((NearFieldReader) -> NearFieldTransport?)?
+    /// Test seam: when set, this finds the readers instead of scanning the Mac.
+    var nearFieldDiscovery: (() -> [NearFieldReader])?
+    private var nearFieldLibrariesLoaded = false
+
+    private static let tagHistoryKey = "macrf.tag-history"
+    private static let cardDatabaseKey = "macrf.card-database"
+
+    /// Looks for readers again. Cheap: the system keeps the smart-card slot list
+    /// and the other two are a folder listing and a few file checks.
+    func refreshNearFieldReaders() {
+        loadNearFieldLibraries()
+        nearFieldReaders = nearFieldDiscovery?() ?? NearFieldDiscovery.readers(smartCard: nearFieldSource)
+        nearFieldStatus = nearFieldReaders.isEmpty
+            ? "No reader found. Plug in a USB CCID/NFC reader, a Proxmark3, a Chameleon Ultra or a Flipper Zero."
+            : "\(nearFieldReaders.count) reader\(nearFieldReaders.count == 1 ? "" : "s") found."
+    }
+
+    /// Builds the transport for a row. Returns nil when a serial port cannot be
+    /// opened, so the row can say that instead of failing on first use.
+    func nearFieldTransport(for reader: NearFieldReader) -> NearFieldTransport? {
+        if let nearFieldTransportOverride { return nearFieldTransportOverride(reader) }
+        return NearFieldTransportFactory.make(reader,
+                                              smartCards: nearFieldSource,
+                                              runner: nearFieldRunner,
+                                              linkFactory: nearFieldLinkFactory)
+    }
+
+    /// What a row offers. Pure: the screen calls it while drawing, so it must
+    /// not open a serial port or run a client.
+    func nearFieldCapability(for reader: NearFieldReader) -> ReaderCapability {
+        NearFieldCapabilities.of(reader, smartCards: nearFieldSource)
+    }
+
+    /// One card operation on one reader, through the shared transport layer.
+    func perform(_ action: NearFieldAction, on reader: NearFieldReader) {
+        guard let transport = nearFieldTransport(for: reader) else {
+            nearFieldStatus = "Cannot open \(reader.name). Is it still connected?"
+            return
+        }
+        guard !nearFieldBusy else { return }
+        nearFieldBusy = true
+        nearFieldStatus = "\(action.title) on \(reader.name)…"
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                switch action {
+                case .identify:
+                    let tag = try await transport.identify()
+                    self.publish(tag, on: reader)
+                    self.nearFieldStatus = "\(tag.chip.displayName) · \(tag.spacedUID) from \(reader.name)."
+                case .dump:
+                    let tag = try await transport.readMemory()
+                    self.publish(tag, on: reader)
+                    let bytes = tag.memory?.count ?? 0
+                    self.nearFieldStatus = bytes > 0
+                        ? "Read \(bytes) bytes (\(bytes / 16) blocks) from \(tag.chip.displayName)."
+                        : "No memory came back from \(tag.chip.displayName)."
+                case .keys:
+                    let outcomes = try await transport.checkDefaultKeys()
+                    self.keyChecks = outcomes
+                    let working = outcomes.filter(\.worked).map(\.key)
+                    self.nearFieldStatus = working.isEmpty
+                        ? "No default key opened block 0 on \(reader.name)."
+                        : "Default key works: \(working.joined(separator: ", "))."
+                case .magic:
+                    let magic = try await transport.checkMagic()
+                    self.magicCheck = magic
+                    self.nearFieldStatus = magic.summary
+                }
+            } catch {
+                self.nearFieldStatus = error.localizedDescription
+            }
+            self.nearFieldBusy = false
+        }
+    }
+
+    /// Raw bytes from the serial monitor. The text may hold spaces or dashes.
+    func sendRaw(_ text: String, to reader: NearFieldReader) {
+        let bytes = Self.hexBytes(text)
+        guard !bytes.isEmpty else {
+            nearFieldStatus = "Enter hex bytes, for example FF CA 00 00 00."
+            return
+        }
+        guard let transport = nearFieldTransport(for: reader) else {
+            nearFieldStatus = "Cannot open \(reader.name). Is it still connected?"
+            return
+        }
+        rawExchanges.append(RawExchange(direction: .sent, hex: bytes.hexString, note: reader.name))
+        nearFieldBusy = true
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let answer = try await transport.sendRaw(bytes)
+                self.rawExchanges.append(RawExchange(direction: .received,
+                                                     hex: answer.hexString,
+                                                     note: answer.isEmpty ? "no answer" : nil))
+                self.nearFieldStatus = "\(bytes.count) byte(s) sent, \(answer.count) back."
+            } catch {
+                self.nearFieldStatus = error.localizedDescription
+                self.rawExchanges.append(RawExchange(direction: .received, hex: "", note: "failed"))
+            }
+            self.nearFieldBusy = false
+        }
+    }
+
+    func clearRawExchanges() { rawExchanges.removeAll() }
+
+    /// Remembers a read card and shows it in the history.
+    private func publish(_ tag: NearFieldTag, on reader: NearFieldReader) {
+        nearFieldTag = tag
+        tagHistory.record(tag)
+        saveNearFieldLibraries()
+        // A dump of a card already in the database is immediately comparable.
+        if let saved = cardDatabase.card(uid: tag.uid) {
+            cardComparison = cardDatabase.compare(tag, with: saved)
+        }
+    }
+
+    func saveCurrentTag(label: String) {
+        guard let tag = nearFieldTag else { return }
+        let saved = cardDatabase.save(tag, label: label)
+        saveNearFieldLibraries()
+        nearFieldStatus = "Saved \(saved.label) (\(tag.chip.displayName))."
+    }
+
+    func compareCurrentTag(with card: SavedCard) {
+        guard let tag = nearFieldTag else {
+            nearFieldStatus = "Read a card first, then compare it with the database."
+            return
+        }
+        cardComparison = cardDatabase.compare(tag, with: card)
+        nearFieldStatus = cardComparison?.summary ?? "No comparison."
+    }
+
+    func deleteCard(_ card: SavedCard) {
+        cardDatabase.remove(id: card.id)
+        saveNearFieldLibraries()
+    }
+
+    func clearTagHistory() {
+        tagHistory.clear()
+        saveNearFieldLibraries()
+    }
+
+    /// Reads tag history and the card database once per launch.
+    func loadNearFieldLibraries() {
+        guard !nearFieldLibrariesLoaded else { return }
+        nearFieldLibrariesLoaded = true
+        let decoder = JSONDecoder()
+        if let data = UserDefaults.standard.data(forKey: Self.tagHistoryKey),
+           let history = try? decoder.decode(TagHistory.self, from: data) {
+            tagHistory = history
+        }
+        if let data = UserDefaults.standard.data(forKey: Self.cardDatabaseKey),
+           let database = try? decoder.decode(CardDatabase.self, from: data) {
+            cardDatabase = database
+        }
+    }
+
+    private func saveNearFieldLibraries() {
+        let encoder = JSONEncoder()
+        if let data = try? encoder.encode(tagHistory) {
+            UserDefaults.standard.set(data, forKey: Self.tagHistoryKey)
+        }
+        if let data = try? encoder.encode(cardDatabase) {
+            UserDefaults.standard.set(data, forKey: Self.cardDatabaseKey)
+        }
+    }
+
+    /// Hex text to bytes, ignoring spaces, colons and dashes.
+    static func hexBytes(_ text: String) -> [UInt8] {
+        let digits = text.filter { $0.isHexDigit }
+        guard digits.count >= 2, digits.count % 2 == 0 else { return [] }
+        var bytes: [UInt8] = []
+        var index = digits.startIndex
+        while index < digits.endIndex {
+            let next = digits.index(index, offsetBy: 2)
+            guard let byte = UInt8(digits[index..<next], radix: 16) else { return [] }
+            bytes.append(byte)
+            index = next
+        }
+        return bytes
+    }
+
     func canTuneRFID(_ family: RFIDFamily) -> Bool {
         canTune(frequency: family.frequency)
     }
@@ -1941,8 +2768,9 @@ final class AppModel: ObservableObject {
         let frequency = tuning.frequency
         let gain = tuning.gain
         let rate = preferredSampleRate
+        let correction = clockBook.ppm(for: device.id)
         DispatchQueue.global(qos: .userInitiated).async {
-            let source = SoapyIQSource(descriptor: device, bridge: bridge)
+            let source = SoapyIQSource(descriptor: device, bridge: bridge, correctionPPM: correction)
             var samples = 0
             var failure: String?
             do {

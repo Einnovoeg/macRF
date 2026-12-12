@@ -84,6 +84,18 @@ public final class ReceiverPipeline {
     private var ook: OOKAnalyzer?
     private var lastExpiry = Date()
     private var lastPilotLocked = false
+    /// Audio-domain decoders need a whole frame, not one block. At 2.4 MS/s a
+    /// block is 6.8 ms, far shorter than an APRS frame, a POCSAG batch or a SAME
+    /// header, so the demodulated audio is collected and decoded in windows.
+    private var audioWindow: [Float] = []
+    private var audioDecodedUpTo = 0
+    private var recentAudioKeys: [String] = []
+    private var quietSamples = 0
+    /// Seconds of new audio before another decode pass.
+    private static let audioDecodeStep = 0.5
+    /// Seconds kept between passes so a frame on the seam is not cut in half.
+    /// Long enough for a SAME header, the longest frame these decoders read.
+    private static let audioOverlap = 1.0
 
     public init(configuration: PipelineConfiguration) {
         self.configuration = configuration
@@ -116,6 +128,9 @@ public final class ReceiverPipeline {
         if rateChanged || offsetChanged {
             rds = RDSDecoder()
             same = SAMEDecoder()
+            audioWindow.removeAll()
+            audioDecodedUpTo = 0
+            recentAudioKeys.removeAll()
         }
     }
 
@@ -248,35 +263,7 @@ public final class ReceiverPipeline {
             }
 
             // MARK: Audio-domain decoders (work even when muted)
-            if configuration.decoders.contains(.aprs), !mono.isEmpty {
-                let frames = afsk.demodulate(audio: mono, sampleRate: ifRate)
-                for frame in frames {
-                    if let message = APRSParser.message(from: frame,
-                                                        frequency: configuration.centerFrequency) {
-                        messages.append(message)
-                    }
-                }
-            }
-            if configuration.decoders.contains(.pocsag), !mono.isEmpty {
-                let decoded = pocsag.process(audio: mono, sampleRate: ifRate)
-                for item in decoded {
-                    messages.append(DecodedMessage(
-                        decoder: .pocsag,
-                        title: "Pager \(item.address)",
-                        detail: item.text,
-                        frequency: configuration.centerFrequency,
-                        fields: ["address": "\(item.address)",
-                                 "function": "\(item.function)",
-                                 "corrected bits": "\(item.correctableErrors)"]))
-                }
-            }
-            if configuration.decoders.contains(.eas), !mono.isEmpty {
-                let decoded = same.process(audio: mono, sampleRate: ifRate)
-                for item in decoded {
-                    messages.append(SAMEDecoder.message(for: item,
-                                                        frequency: configuration.centerFrequency))
-                }
-            }
+            collectAudio(mono, ifRate: ifRate, into: &messages)
         }
 
         if now.timeIntervalSince(lastExpiry) > 5 {
@@ -294,6 +281,87 @@ public final class ReceiverPipeline {
     }
 
     public var pilotLocked: Bool { lastPilotLocked }
+
+    // MARK: - Audio-domain decoding
+
+    /// Adds this block's audio to the window and, once enough new audio has
+    /// arrived, runs the audio decoders over the whole window. Without this a
+    /// decoder only ever saw one block and no real frame could fit inside it.
+    private func collectAudio(_ mono: [Float], ifRate: Double, into messages: inout [DecodedMessage]) {
+        let wanted = configuration.decoders
+        guard wanted.contains(.aprs) || wanted.contains(.pocsag) || wanted.contains(.eas) else { return }
+        guard !mono.isEmpty else { return }
+
+        audioWindow.append(contentsOf: mono)
+
+        // A short burst (one APRS packet is about 0.3 s) never reaches the step
+        // on its own, so a quiet gap also closes the window. Real radios keep
+        // streaming, so the gap arrives as silence.
+        var meanSquare: Float = 0
+        for value in mono { meanSquare += value * value }
+        meanSquare /= Float(mono.count)
+        quietSamples = meanSquare < 0.0001 ? quietSamples + mono.count : 0
+
+        let newAudio = audioWindow.count - audioDecodedUpTo
+        let step = Int(ifRate * Self.audioDecodeStep)
+        let quietEnough = quietSamples >= Int(ifRate * 0.25)
+        let minimum = Int(ifRate * 0.2)
+        guard newAudio >= step || (quietEnough && newAudio >= minimum) else { return }
+
+        let window = audioWindow
+        if wanted.contains(.aprs) {
+            for frame in afsk.demodulate(audio: window, sampleRate: ifRate) {
+                if let message = APRSParser.message(from: frame,
+                                                    frequency: configuration.centerFrequency) {
+                    append(message, to: &messages)
+                }
+            }
+        }
+        if wanted.contains(.pocsag) {
+            for item in pocsag.process(audio: window, sampleRate: ifRate) {
+                append(DecodedMessage(
+                    decoder: .pocsag,
+                    title: "Pager \(item.address)",
+                    detail: item.text,
+                    frequency: configuration.centerFrequency,
+                    fields: ["address": "\(item.address)",
+                             "function": "\(item.function)",
+                             "corrected bits": "\(item.correctableErrors)"]),
+                       to: &messages)
+            }
+        }
+        if wanted.contains(.eas) {
+            for item in same.process(audio: window, sampleRate: ifRate) {
+                append(SAMEDecoder.message(for: item,
+                                           frequency: configuration.centerFrequency),
+                       to: &messages)
+            }
+        }
+
+        // Keep only the overlap: it was already decoded, and it lets a frame
+        // that straddles the seam finish on the next pass.
+        let keep = Int(ifRate * Self.audioOverlap)
+        if audioWindow.count > keep {
+            audioWindow.removeFirst(audioWindow.count - keep)
+        }
+        audioDecodedUpTo = audioWindow.count
+        quietSamples = 0
+    }
+
+    /// One decoded item per real transmission: the overlap between passes can
+    /// otherwise repeat a frame that was already reported.
+    private func append(_ message: DecodedMessage, to messages: inout [DecodedMessage]) {
+        let fields = message.fields.sorted { $0.key < $1.key }
+            .map { "\($0.key)=\($0.value)" }
+            .joined(separator: ",")
+        let key = "\(message.decoder.rawValue)|\(message.title)|\(message.detail)|\(fields)"
+        guard !recentAudioKeys.contains(key) else { return }
+        recentAudioKeys.append(key)
+        if recentAudioKeys.count > 64 {
+            recentAudioKeys.removeFirst(recentAudioKeys.count - 64)
+        }
+        messages.append(message)
+    }
 
     // MARK: - Channelisation
 

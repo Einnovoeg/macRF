@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 /* Minimal SoapySDR ABI, resolved at runtime so the app builds and runs
    without SoapySDR installed. Values match SoapySDR/Constants.h exactly:
@@ -104,10 +105,45 @@ static void ranges_free(SoapySDRRange *ranges) {
     else free(ranges);
 }
 
+/* macRF keeps its own copy of the SoapySDR runtime under Application Support
+   (scripts/bundle-soapy-runtime.sh). Loading that first keeps the app off the
+   Homebrew volume, which macOS protects with a per-signature permission prompt:
+   every rebuild would ask again. MACRF_SOAPY_RUNTIME overrides the folder for
+   tests and for a runtime kept somewhere else. */
+static char g_runtime[1024];
+static char g_local_lib[1200];
+static char g_local_modules[1200];
+
+static void resolve_local_runtime(void) {
+    g_runtime[0] = g_local_lib[0] = g_local_modules[0] = 0;
+    const char *override = getenv("MACRF_SOAPY_RUNTIME");
+    if (override && override[0]) {
+        snprintf(g_runtime, sizeof g_runtime, "%s", override);
+    } else {
+        const char *home = getenv("HOME");
+        if (!home || !home[0]) return;
+        snprintf(g_runtime, sizeof g_runtime,
+                 "%s/Library/Application Support/dev.macrf.receiver/soapy", home);
+    }
+    snprintf(g_local_lib, sizeof g_local_lib, "%s/lib/libSoapySDR.dylib", g_runtime);
+    snprintf(g_local_modules, sizeof g_local_modules,
+             "%s/lib/SoapySDR/modules0.9", g_runtime);
+}
+
 static int load_soapy(void) {
     if (g_tried) return g_lib != NULL;
     g_tried = 1;
+    resolve_local_runtime();
+    /* SoapySDR looks for device modules under its root path. Pointing the root
+       at the private copy keeps it from also scanning the Homebrew volume,
+       which would load the same module twice and make enumeration empty. */
+    if (g_runtime[0] && access(g_runtime, R_OK) == 0) {
+        setenv("SOAPY_SDR_ROOT", g_runtime, 1);
+    } else {
+        unsetenv("SOAPY_SDR_ROOT");
+    }
     const char *candidates[] = {
+        g_local_lib,
         "libSoapySDR.dylib",
         "/opt/homebrew/lib/libSoapySDR.dylib",
         "/usr/local/lib/libSoapySDR.dylib",

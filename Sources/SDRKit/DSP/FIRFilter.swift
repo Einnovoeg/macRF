@@ -116,12 +116,17 @@ public struct FIRFilter {
 /// Complex decimator: anti-alias filter followed by integer rate reduction.
 public struct Decimator {
     public let factor: Int
-    private var filter: FIRFilter
+    /// One filter per component. A single shared filter would push I and Q
+    /// through the same delay line, mixing the two and destroying the signal
+    /// every demodulator downstream depends on.
+    private var iFilter: FIRFilter
+    private var qFilter: FIRFilter
     private var phase: Int = 0
 
     public init(factor: Int, cutoff: Double, sampleRate: Double, taps: Int = 63) {
         self.factor = max(1, factor)
-        self.filter = FIRFilter.lowpass(cutoff: cutoff, sampleRate: sampleRate, taps: taps)
+        self.iFilter = FIRFilter.lowpass(cutoff: cutoff, sampleRate: sampleRate, taps: taps)
+        self.qFilter = FIRFilter.lowpass(cutoff: cutoff, sampleRate: sampleRate, taps: taps)
     }
 
     public mutating func process(_ input: IQBlock) -> IQBlock {
@@ -129,8 +134,8 @@ public struct Decimator {
         var out = IQBlock()
         out.reserveCapacity(input.count / factor + 1)
         for s in input {
-            let y = filter.process(s.i)
-            let z = filter.process(s.q)
+            let y = iFilter.process(s.i)
+            let z = qFilter.process(s.q)
             phase += 1
             if phase >= factor {
                 phase = 0

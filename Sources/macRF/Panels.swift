@@ -116,7 +116,7 @@ struct OverviewView: View {
                                   detail: model.isRunning ? (model.selectedDevice?.displayName ?? "—") : "Idle",
                                   active: model.isRunning)
                         UsageItem(title: "Second radio",
-                                  detail: model.secondaryRunning ? "ADS-B 1090 MHz" : "Not assigned",
+                                  detail: model.secondaryRunning ? model.secondaryTaskTitle : "Not assigned",
                                   active: model.secondaryRunning)
                         UsageItem(title: "Scanner",
                                   detail: model.scanning ? "Running" : "Idle",

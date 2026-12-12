@@ -60,6 +60,18 @@ struct AircraftView: View {
                             .foregroundStyle(Palette.text)
                     }
                     Spacer()
+                    Menu {
+                        Button("CSV…") { model.exportData(.aircraft, as: .csv) }
+                        Button("JSON…") { model.exportData(.aircraft, as: .json) }
+                        Button("GeoJSON…") { model.exportData(.aircraft, as: .geoJSON) }
+                    } label: {
+                        Label("Export", systemImage: "square.and.arrow.up")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .frame(width: 86)
+                    .controlSize(.small)
+                    .disabled(model.aircraft.isEmpty)
+                    .help("Write the tracked aircraft to a CSV, JSON or GeoJSON file")
                     if model.canTune(frequency: 1_090_000_000) {
                         Button("Tune SDR") { model.tuneADSB() }
                             .controlSize(.small)
