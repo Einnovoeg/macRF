@@ -94,6 +94,10 @@ versioning for the application bundle.
 
 ### Changed
 
+- **Reproducible release zip.** `scripts/package-app.sh` packs
+  `build/macRF.app` with one fixed timestamp, stripped extended attributes and
+  `zip -X -D -y`, so the same source always gives the same SHA-256. The old
+  `ditto -c -k` zip changed on every rebuild even when the binary was identical.
 - **Settings opens on the About panel.** The GitHub profile link used to sit at
   the bottom of the scrolling page, below the fold of the 680 × 660 window. The
   About panel now comes first, with the version, the SoapySDR state, the GitHub
@@ -175,7 +179,7 @@ calibration fix, the alerts and export work, the near-field readers, the About
 links and the redrawn app icon. The verified `macRF-1.0-macOS.zip` artifact has
 SHA-256:
 
-`18ea733267c1a033e72cb2f4d3e0356d337d7e302b762f659b0f934b98aeca08`
+`5716eb5fe1da38b67e51bebabd53cf737f4e0fec8cb6813b48051d04cb7a30e1`
 
 `swift test` ran 278 tests (the `SDRKitTests` and `macRFTests` suites) with 0
 failures. The release build, app bundling and strict codesign verification

@@ -144,8 +144,13 @@ SoapySDR for hardware.
 ```bash
 swift build -c release
 ./scripts/build-app.sh
+./scripts/package-app.sh   # optional: build the reproducible release zip
 open build/macRF.app
 ```
+
+`package-app.sh` writes `dist/macRF-1.0-macOS.zip` with fixed timestamps and no
+extended attributes, so the same source produces the same SHA-256 as the
+published asset. Plain `ditto` zips change on every rebuild.
 
 SoapySDR is what opens a radio, so it is required for any reception. Install it plus
 the module for your hardware:
@@ -278,7 +283,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 
 - Release: [v1.0.0](../../releases/tag/v1.0.0)
 - Asset: `macRF-1.0-macOS.zip`
-- SHA-256: `18ea733267c1a033e72cb2f4d3e0356d337d7e302b762f659b0f934b98aeca08`
+- SHA-256: `5716eb5fe1da38b67e51bebabd53cf737f4e0fec8cb6813b48051d04cb7a30e1`
 
 The asset is an ad-hoc signed app bundle. Download it, unzip it, and read
 [What does not work yet](#what-does-not-work-yet) before you connect a radio.
