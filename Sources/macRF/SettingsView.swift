@@ -8,6 +8,52 @@ struct SettingsView: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 14) {
+          // About comes first on purpose. It holds the version, the runtime
+          // state and the two external links, and the panels below it are tall
+          // enough to push it off the bottom of a 680 × 660 window. Putting it
+          // at the top means a reader reaches the links without scrolling and
+          // without guessing that the page continues.
+          Panel("About") {
+            VStack(alignment: .leading, spacing: 5) {
+              Text("macRF 1.0")
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+              Text(
+                "A wideband receiver for macOS. Audio and waterfall are included, but the point is everything else the spectrum carries."
+              )
+              .font(.system(size: 10))
+              .foregroundStyle(Palette.muted)
+              .fixedSize(horizontal: false, vertical: true)
+              Text(
+                model.soapyAvailable
+                  ? "SoapySDR runtime detected \(model.devices.isEmpty ? "— no device attached" : "— \(model.devices.count) device(s) attached")."
+                  : "SoapySDR runtime not found. Install it to open a radio: brew install soapysdr soapyhackrf"
+              )
+              .font(.system(size: 9, design: .monospaced))
+              .foregroundStyle(model.soapyAvailable ? Palette.accent : Palette.amber)
+              .textSelection(.enabled)
+
+              // The project's public home. This is the only place in the app
+              // that names the author's GitHub account; the support link in the
+              // fixed footer is the only other personal link.
+              HStack(spacing: 6) {
+                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                  .font(.system(size: 9))
+                  .foregroundStyle(Palette.muted)
+                Link(
+                  "GitHub profile",
+                  destination: URL(string: "https://github.com/einnovoeg")!
+                )
+                .font(.system(size: 10, weight: .medium))
+                .help("Open the project profile on GitHub to report issues or read release notes")
+                Spacer()
+                Text("macOS 14+ · MIT")
+                  .font(.system(size: 9, design: .monospaced))
+                  .foregroundStyle(Palette.muted)
+              }
+              .padding(.top, 2)
+            }
+          }
+
           Panel("Licensing & region", subtitle: "one notice, nothing repeated") {
             VStack(alignment: .leading, spacing: 10) {
               HStack(spacing: 12) {
@@ -121,41 +167,6 @@ struct SettingsView: View {
             }
           }
 
-          Panel("About") {
-            VStack(alignment: .leading, spacing: 5) {
-              Text("macRF 1.0")
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
-              Text(
-                "A wideband receiver for macOS. Audio and waterfall are included, but the point is everything else the spectrum carries."
-              )
-              .font(.system(size: 10))
-              .foregroundStyle(Palette.muted)
-              Text(
-                model.soapyAvailable
-                  ? "SoapySDR runtime detected \(model.devices.isEmpty ? "— no device attached" : "— \(model.devices.count) device(s) attached")."
-                  : "SoapySDR runtime not found. Install it to open a radio: brew install soapysdr soapyhackrf"
-              )
-              .font(.system(size: 9, design: .monospaced))
-              .foregroundStyle(model.soapyAvailable ? Palette.accent : Palette.amber)
-              .textSelection(.enabled)
-
-              // The project's public home. This is the only place in the app
-              // that names the author's GitHub account; the support link above
-              // is the only other personal link.
-              HStack(spacing: 6) {
-                Image(systemName: "chevron.left.forwardslash.chevron.right")
-                  .font(.system(size: 9))
-                  .foregroundStyle(Palette.muted)
-                Link(
-                  "GitHub profile",
-                  destination: URL(string: "https://github.com/einnovoeg")!
-                )
-                .font(.system(size: 10, weight: .medium))
-                .help("Open the project profile on GitHub to report issues or read release notes")
-              }
-              .padding(.top, 2)
-            }
-          }
       }
       .padding(16)
     }

@@ -94,6 +94,10 @@ versioning for the application bundle.
 
 ### Changed
 
+- **Settings opens on the About panel.** The GitHub profile link used to sit at
+  the bottom of the scrolling page, below the fold of the 680 × 660 window. The
+  About panel now comes first, with the version, the SoapySDR state, the GitHub
+  profile link and the platform and licence note; the other panels follow.
 - **Each radio card shows its stored clock correction.** A "Clock" figure on the
   card reads the ppm stored for that radio, or "not set" when none was measured,
   with the measurement date and reference carrier in its tooltip.
@@ -171,7 +175,7 @@ calibration fix, the alerts and export work, the near-field readers, the About
 links and the redrawn app icon. The verified `macRF-1.0-macOS.zip` artifact has
 SHA-256:
 
-`7e650ecc1084f893fbac29502bb739d38904fa44f5d62c2bbf209dd82a4f3faa`
+`18ea733267c1a033e72cb2f4d3e0356d337d7e302b762f659b0f934b98aeca08`
 
 `swift test` ran 278 tests (the `SDRKitTests` and `macRFTests` suites) with 0
 failures. The release build, app bundling and strict codesign verification

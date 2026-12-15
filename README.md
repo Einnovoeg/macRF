@@ -278,7 +278,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 
 - Release: [v1.0.0](../../releases/tag/v1.0.0)
 - Asset: `macRF-1.0-macOS.zip`
-- SHA-256: `7e650ecc1084f893fbac29502bb739d38904fa44f5d62c2bbf209dd82a4f3faa`
+- SHA-256: `18ea733267c1a033e72cb2f4d3e0356d337d7e302b762f659b0f934b98aeca08`
 
 The asset is an ad-hoc signed app bundle. Download it, unzip it, and read
 [What does not work yet](#what-does-not-work-yet) before you connect a radio.
