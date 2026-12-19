@@ -262,7 +262,133 @@ SoapySDR version, exact steps, and the `macRF --probe` output. Captures or recor
 that reproduce a bad decode are especially useful. Pull requests are welcome for
 decoders, device profiles, macOS packaging, accessibility and documentation. Please
 keep claims honest: a feature is not done until it is tested against real samples or
-hardware, and the UI must say when a decoder is external or capture-only.
+hardware, and the UI must say when a decoder is external or capture-only. A good
+place to start is the [hardware validation checklist](#hardware-validation-checklist).
+
+## Hardware validation checklist
+
+Most decoders are proven only against synthesised signals in the test corpus, not
+against a real transmission. One receive path is proven on a radio: live WFM
+receive with spectrum, waterfall, pilot lock and audio on a Generic RTL2832U OEM
+(Rafael Micro R828D tuner). That radio has no transmit path.
+
+A row counts as proven only after a person runs it with the hardware in the
+"Needs" column and sees the expected result. If you run one, please open an issue
+with the row name, the radio, the helper version and what you saw. Earlier
+hardware notes are in [docs/VERIFICATION.md](docs/VERIFICATION.md).
+
+### Receive decoders (not yet proven on the air)
+
+- [ ] **ADS-B at 1090 MHz.** Needs a radio that tunes 1090 MHz at 1.8 MS/s or
+  more (an RTL-SDR at 2.4 MS/s is enough) and an antenna with a view of the sky
+  near real aircraft. Pass: aircraft appear on the map and their positions move.
+- [ ] **APRS at 144.390 / 144.800 MHz.** Needs a radio covering 2 m VHF at
+  240 kS/s or more (RTL-SDR is enough) and real packet traffic in range. Pass: an
+  AX.25 frame decodes to a position or status.
+- [ ] **POCSAG paging.** Needs a radio covering the paging band (for example
+  153 MHz or 433/466 MHz) at 240 kS/s or more and a real pager signal. Pass: a
+  numeric or alphanumeric page appears in the feed.
+- [ ] **RDS on FM broadcast.** Needs a radio with WFM at 1 MS/s or more
+  (RTL-SDR is enough) and an FM station that sends RDS. Pass: station name,
+  RadioText or programme type appears.
+- [ ] **SAME / EAS at 162.4–162.55 MHz.** Needs a radio covering 162 MHz at
+  240 kS/s or more and a NOAA Weather Radio station that sends a SAME header (a
+  weekly test is enough). Pass: originator, event, county codes, purge time and
+  callsign appear.
+- [ ] **ISM sensors through rtl_433.** Needs the `rtl_433` helper, an RTL-SDR
+  (Homebrew build) or a SoapySDR-enabled `rtl_433` build for any other radio,
+  and a real 315/433/868/915 MHz sensor, weather station or remote in range.
+  Pass: table rows come from the helper's JSON with model, id and fields.
+- [ ] **AIS through AIS-catcher.** Needs the `aiscatcher` helper, a radio the
+  helper can open (RTL-SDR or a SoapySDR build of AIS-catcher), and real vessel
+  traffic in range. Pass: vessel position, MMSI and static data appear, with
+  multi-sentence AIVDM messages reassembled.
+- [ ] **Sub-GHz RF burst analysis (Remote Studio).** Needs a radio covering
+  300–950 MHz at about 2 MS/s or more and a real EV1527/PT2262 remote; FSK
+  classification also needs a real FSK remote. Pass: the burst is isolated,
+  timings match the remote, and the address and key match the known code.
+- [ ] **Clock calibration.** Needs a radio and a steady carrier you can hear
+  (NOAA weather radio, WWV, CHU or a known station), ideally narrow. Pass: the
+  panel reports a ppm value with its resolution and the stored correction moves
+  the tuner onto the carrier.
+- [ ] **SigMF record and Analyze.** Needs a radio and a short recording; Analyze
+  itself needs no radio. Pass: the file reloads after relaunch, and Analyze shows
+  the same spectrum, waterfall and messages from the file alone.
+- [ ] **Alerts and notifications.** Needs live decoder output from the rows
+  above plus the macOS notification prompt. Pass: a matching rule writes to the
+  alert log, repeats only after its quiet period, and a granted notification
+  arrives alongside the log entry.
+- [ ] **Two radios at once.** Needs two physical radios (for example RTL-SDR plus
+  HackRF). Pass: the primary keeps its task while the second radio runs a native
+  decoder, and stopping one releases only its own claim.
+- [ ] **Other SDR families.** Needs the actual radio and its SoapySDR module:
+  HackRF (`soapyhackrf`), Airspy (`soapyairspy`), SDRplay (`soapysdrplay3`),
+  LimeSDR, PlutoSDR, USRP or ESP-SDR. Pass: discovery by name, open, Test stream
+  and live receive work, and the capability panel shows measured ranges.
+
+### Transmit paths (none proven on hardware)
+
+Every transmit row needs a radio with a real transmit path (HackRF One, LimeSDR,
+PlutoSDR, USRP or another TX-capable SoapySDR device), a valid licence or a
+licence-free band for the chosen frequency, and a second receiver or a spectrum
+analyzer to see the signal. An RTL-SDR, Airspy or SDRplay cannot transmit.
+
+- [ ] **Transmit gate.** Needs a TX-capable radio. Pass: after the Settings
+  acknowledgement, transmit becomes available only when the radio reports TX and
+  the frequency is inside its published range; a non-TX radio stays blocked.
+- [ ] **CW, FM tone, AM tone, two-tone, chirp and noise.** Needs a TX radio and a
+  second receiver or analyzer on a dummy load or short antenna. Pass: each
+  waveform appears at the set frequency, and deviation, bandwidth and shape match
+  the chosen waveform and power.
+- [ ] **Burst replay from Remote Studio.** Needs a TX-capable radio covering the
+  captured band and a saved burst; use a device you own or are allowed to test.
+  Pass: the replayed pulses match the captured pattern on a second receiver and
+  the replay lands at the measured frequency.
+- [ ] **Clock calibration on transmit.** Needs a TX radio with a stored
+  correction and a second receiver or analyzer. Pass: the measured offset at the
+  second receiver matches the corrected frequency.
+
+### Capture-only presets (need a radio plus an external decoder)
+
+These have no in-app decoder. Pass means the tune, bandwidth and SigMF capture
+work with the right radio, and an external tool can play or decode the file.
+
+- [ ] **Broadcast TV (ATSC, DVB-T/T2, ISDB-T).** Needs a radio that sustains
+  6, 7 or 8 MHz of bandwidth (HackRF, PlutoSDR or LimeSDR; an RTL-SDR at
+  3.2 MS/s is too narrow), an antenna and an external player.
+- [ ] **DAB / DAB+.** Needs a radio at about 1.6–2 MS/s or more in Band III
+  (174–240 MHz) and an external decoder.
+- [ ] **NOAA APT and Meteor LRPT.** Needs a radio covering 137 MHz with a
+  suitable satellite antenna (LRPT needs a wider span, about 140 kHz or more)
+  and an external image decoder.
+- [ ] **GPS L1.** Needs a radio covering 1.57542 GHz at 2 MS/s or more and an
+  antenna with sky view. Capture only: macRF does not produce a fix.
+- [ ] **HF utility, NAVTEX and SSTV.** Needs an HF-capable radio covering
+  0.1–30 MHz (HackRF starts at 1 MHz, so lower bands need an HF radio or
+  upconverter) and an external decoder.
+- [ ] **GOES HRIT.** Needs a dish or L-band antenna, a radio covering about
+  1.69 GHz and an external decoder.
+- [ ] **UAT 978, ACARS, DSC and TETRA.** Needs a radio covering the band
+  (978 MHz, 131.725 MHz, channel 70 at 156.525 MHz, 380–470 MHz) and an external
+  decoder.
+
+### Host-side and near-field hardware (not SDR)
+
+- [ ] **Near-field readers.** Needs a USB PC/SC smart-card or NFC reader, a
+  Proxmark3, a Chameleon Ultra or a Flipper Zero, and a real card or tag. Pass:
+  UID/ATR or identify output appears, and unsupported operations are reported.
+- [ ] **RFID / NFC observation.** LF and HF need a loop or probe and a radio
+  covering the band (125 kHz usually needs LF coverage or an upconverter; a
+  HackRF starts at 1 MHz but covers 13.56 MHz); UHF 865–928 MHz works with an
+  RTL-SDR; 2.4/5.8 GHz needs a high-band radio. Pass: IQ records at the target
+  frequency and no field is transmitted.
+- [ ] **Wi-Fi survey and high-band tuning.** Needs macOS Location permission for
+  names and BSSIDs, and a 2.4/5/6 GHz-capable radio (HackRF, PlutoSDR or
+  LimeSDR) for the SDR tune button. Pass: nearby access points appear, and an
+  RTL-SDR shows no SDR tune button for those bands.
+- [ ] **Bluetooth.** Needs the Mac's Bluetooth controller and nearby devices;
+  the 2.4 GHz SDR energy view needs a high-band radio. Pass: advertisements,
+  RSSI history and GATT reads show real devices only.
 
 ## Layout
 
